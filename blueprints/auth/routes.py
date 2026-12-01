@@ -150,7 +150,7 @@ def manage_users():
                     school_id=school_id,
                     username=request.form.get('username'),
                     password=request.form.get('password'),
-                    staff_id=request.form.get('staff_id'),
+                    staff_id=None,
                     is_admin=bool(request.form.get('is_admin'))
                 )
                 flash("User created successfully.", "success")

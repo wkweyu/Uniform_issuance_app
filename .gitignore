@@ -2,14 +2,24 @@ node_modules/
 .env
 .env.production
 .env.staging
+.env.*
+!.env.example
+!.env.production.example
+!.env.staging.example
 app_run.log
 dist/
 venv/
+.venv/
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 *.so
+*.db
+*.sqlite
+*.sqlite3
+local_backup.sql
+backup_*.sql
 # IDE
 .vscode/
 .idea/

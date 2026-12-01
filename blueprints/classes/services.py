@@ -44,11 +44,26 @@ class ClassManagementService:
 
     def _assert_teacher_belongs_to_school(self, teacher_id: int) -> None:
         self.cursor.execute(
-            "SELECT userNo FROM users WHERE userNo = %s AND school_id = %s AND access_flag = 1",
+            "SELECT u.userNo FROM users u "
+            "LEFT JOIN school_staff ss ON ss.user_id = u.userNo AND ss.school_id = u.school_id "
+            "WHERE u.userNo = %s AND u.school_id = %s AND u.access_flag = 1 "
+            "AND (NOT EXISTS (SELECT 1 FROM user_module_access configured "
+            "WHERE configured.school_id = u.school_id "
+            "AND configured.module_code IN ('classes', 'exams')) "
+            "OR (ss.status = 'active' AND ss.is_teacher = 1 "
+            "AND EXISTS (SELECT 1 FROM user_module_access uma "
+            "WHERE uma.user_id = u.userNo AND uma.school_id = u.school_id "
+            "AND uma.module_code = 'classes') "
+            "AND EXISTS (SELECT 1 FROM user_module_access uma "
+            "WHERE uma.user_id = u.userNo AND uma.school_id = u.school_id "
+            "AND uma.module_code = 'exams'))) ",
             (teacher_id, self.school_id),
         )
         if not self.cursor.fetchone():
-            raise ValidationError("Teacher not found for the active school.")
+            raise ValidationError(
+                "Teacher not found for the active school. Where Classes or Exams access is configured, "
+                "the teacher also needs an active teaching membership and both grants."
+            )
 
     def _assert_students_belong_to_school(self, student_ids: List[int]) -> List[int]:
         filtered_ids = [student_id for student_id in student_ids if student_id is not None]
@@ -184,18 +199,18 @@ class ClassManagementService:
             SELECT c.display_name
             FROM classes c
             LEFT JOIN academic_years ay ON c.academic_year_id = ay.id AND c.school_id = ay.school_id
-            LEFT JOIN class_teachers ct ON c.classID = ct.class_id AND ct.academic_year_id = ay.id AND ct.is_active = TRUE AND ct.school_id = %s
+            LEFT JOIN class_teachers ct ON c.classID = ct.class_id AND ct.academic_year_id = ay.id AND ct.is_active = TRUE
             WHERE ay.is_current = TRUE AND c.is_active = TRUE AND c.school_id = %s
             GROUP BY c.classID
             HAVING COUNT(ct.teacher_id) = 0
-        """, (self.school_id, self.school_id))
+        """, (self.school_id,))
         return [row['display_name'] for row in self.cursor.fetchall()]
 
     def get_class_subjects_missing_teachers(self) -> List[str]:
         # Fallback to multiple schemas as seen in app.py
         try:
             self.cursor.execute("""
-                SELECT c.display_name, s.subjName as subject_name
+                SELECT c.display_name, s.subjectName as subject_name
                 FROM classes c
                 JOIN class_subjects cs ON c.classID = cs.class_id AND cs.is_active = TRUE AND cs.school_id = %s
                 JOIN subjects s ON cs.subject_id = s.subjectNo AND s.school_id = %s
@@ -263,6 +278,97 @@ class ClassManagementService:
     def get_all_academic_years(self) -> List[Dict]:
         self.cursor.execute("SELECT id, year, name, start_date, end_date, is_current FROM academic_years WHERE school_id = %s ORDER BY year DESC", (self.school_id,))
         return self.cursor.fetchall()
+
+    def create_academic_year(
+        self,
+        year: int,
+        name: str,
+        start_date: str,
+        end_date: str,
+        is_current: bool = False,
+    ) -> int:
+        try:
+            year = int(year)
+        except (TypeError, ValueError):
+            raise ValidationError("Academic year must be a valid year.")
+        name = (name or "").strip()
+        if not 1 <= year <= 9999:
+            raise ValidationError("Academic year must be between 1 and 9999.")
+        if not name or len(name) > 50:
+            raise ValidationError("Academic year name is required and must be at most 50 characters.")
+        try:
+            parsed_start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+            parsed_end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            raise ValidationError("Enter valid academic year start and end dates.")
+        if parsed_end_date < parsed_start_date:
+            raise ValidationError("Academic year end date must be on or after its start date.")
+
+        self.cursor.execute(
+            "SELECT id, school_id FROM academic_years WHERE year = %s LIMIT 1",
+            (year,),
+        )
+        existing_year = self.cursor.fetchone()
+        if existing_year:
+            if existing_year["school_id"] == self.school_id:
+                raise ValidationError("This academic year is already configured for your school.")
+            raise ValidationError(
+                "This year is already configured for another school. The current database schema "
+                "requires academic-year numbers to be globally unique."
+            )
+
+        self.connection.begin()
+        try:
+            if is_current:
+                self.cursor.execute(
+                    "UPDATE academic_years SET is_current = FALSE WHERE school_id = %s",
+                    (self.school_id,),
+                )
+            self.cursor.execute(
+                """
+                INSERT INTO academic_years
+                    (year, name, start_date, end_date, is_current, school_id)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    year,
+                    name,
+                    parsed_start_date,
+                    parsed_end_date,
+                    bool(is_current),
+                    self.school_id,
+                ),
+            )
+            academic_year_id = self.cursor.lastrowid
+            self.connection.commit()
+            return academic_year_id
+        except pymysql.err.IntegrityError as exc:
+            self.connection.rollback()
+            if exc.args and exc.args[0] == 1062:
+                raise ValidationError(
+                    "This year is already configured. Academic-year numbers must be globally unique."
+                ) from exc
+            raise
+        except Exception:
+            self.connection.rollback()
+            raise
+
+    def set_current_academic_year(self, academic_year_id: int) -> None:
+        self._assert_academic_year_belongs_to_school(academic_year_id)
+        self.connection.begin()
+        try:
+            self.cursor.execute(
+                "UPDATE academic_years SET is_current = FALSE WHERE school_id = %s",
+                (self.school_id,),
+            )
+            self.cursor.execute(
+                "UPDATE academic_years SET is_current = TRUE WHERE id = %s AND school_id = %s",
+                (academic_year_id, self.school_id),
+            )
+            self.connection.commit()
+        except Exception:
+            self.connection.rollback()
+            raise
 
     def get_current_academic_year(self) -> Optional[Dict]:
         self.cursor.execute("SELECT id, year, name, start_date, end_date, is_current FROM academic_years WHERE is_current = TRUE AND school_id = %s LIMIT 1", (self.school_id,))
@@ -361,12 +467,133 @@ class ClassManagementService:
         self.cursor.execute("DELETE FROM stream_settings WHERE id = %s AND school_id = %s", (stream_id, self.school_id))
         self.connection.commit()
 
-    def get_active_subjects(self) -> List[Dict]:
-        try:
-            self.cursor.execute("SELECT subjectNo as id, code, subjName as name FROM subjects WHERE school_id = %s ORDER BY code", (self.school_id,))
-        except:
-             self.cursor.execute("SELECT id, code, name FROM subjects WHERE school_id = %s ORDER BY code", (self.school_id,))
+    def _subject_storage_columns(self) -> Dict[str, str]:
+        self.cursor.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = DATABASE() AND table_name = 'subjects'"
+        )
+        columns = {row['column_name'].lower() for row in self.cursor.fetchall()}
+        id_column = 'subjectNo' if 'subjectno' in columns else 'id' if 'id' in columns else None
+        name_column = 'subjectName' if 'subjectname' in columns else 'name' if 'name' in columns else None
+        if not id_column or not name_column or 'school_id' not in columns:
+            raise ValidationError('The subjects table is missing required school-scoped fields.')
+        return {
+            'id': id_column,
+            'name': name_column,
+            'code': 'code' if 'code' in columns else None,
+            'active': 'is_active' if 'is_active' in columns else None,
+        }
+
+    def get_subjects(self, active_only: bool = False) -> List[Dict]:
+        fields = self._subject_storage_columns()
+        code_expr = f"`{fields['code']}`" if fields['code'] else "''"
+        active_expr = f"COALESCE(`{fields['active']}`, 1)" if fields['active'] else '1'
+        status_supported = 1 if fields['active'] else 0
+        query = (
+            f"SELECT `{fields['id']}` AS id, {code_expr} AS code, "
+            f"`{fields['name']}` AS name, {active_expr} AS is_active, "
+            f"{status_supported} AS status_supported "
+            "FROM subjects WHERE school_id = %s"
+        )
+        if active_only and fields['active']:
+            query += f" AND COALESCE(`{fields['active']}`, 1) = 1"
+        query += f" ORDER BY `{fields['code']}`" if fields['code'] else f" ORDER BY `{fields['name']}`"
+        self.cursor.execute(query, (self.school_id,))
         return self.cursor.fetchall()
+
+    def get_active_subjects(self) -> List[Dict]:
+        return self.get_subjects(active_only=True)
+
+    def create_subject(self, name: str, code: str = '') -> int:
+        name = (name or '').strip()
+        code = (code or '').strip()
+        if not name:
+            raise ValidationError('Subject name is required.')
+        if len(name) > 100:
+            raise ValidationError('Subject name must be at most 100 characters.')
+        if len(code) > 50:
+            raise ValidationError('Subject code must be at most 50 characters.')
+
+        fields = self._subject_storage_columns()
+        if code and fields['code']:
+            self.cursor.execute(
+                f"SELECT `{fields['id']}` AS id FROM subjects "
+                f"WHERE school_id = %s AND `{fields['code']}` = %s LIMIT 1",
+                (self.school_id, code),
+            )
+            if self.cursor.fetchone():
+                raise ValidationError('A subject with this code already exists at this school.')
+
+        columns = ['school_id', fields['name']]
+        values = [self.school_id, name]
+        if fields['code']:
+            columns.append(fields['code'])
+            values.append(code or None)
+        if fields['active']:
+            columns.append(fields['active'])
+            values.append(1)
+        sql_columns = ', '.join(f"`{column}`" for column in columns)
+        placeholders = ', '.join(['%s'] * len(values))
+        self.cursor.execute(
+            f"INSERT INTO subjects ({sql_columns}) VALUES ({placeholders})",
+            tuple(values),
+        )
+        self.connection.commit()
+        return self.cursor.lastrowid
+
+    def update_subject(self, subject_id: int, name: str, code: str = '') -> None:
+        name = (name or '').strip()
+        code = (code or '').strip()
+        if not name:
+            raise ValidationError('Subject name is required.')
+        if len(name) > 100:
+            raise ValidationError('Subject name must be at most 100 characters.')
+        if len(code) > 50:
+            raise ValidationError('Subject code must be at most 50 characters.')
+        fields = self._subject_storage_columns()
+        self.cursor.execute(
+            f"SELECT `{fields['id']}` AS id FROM subjects "
+            f"WHERE `{fields['id']}` = %s AND school_id = %s",
+            (subject_id, self.school_id),
+        )
+        if not self.cursor.fetchone():
+            raise ValidationError('Subject not found for the active school.')
+        if code and fields['code']:
+            self.cursor.execute(
+                f"SELECT `{fields['id']}` AS id FROM subjects "
+                f"WHERE school_id = %s AND `{fields['code']}` = %s "
+                f"AND `{fields['id']}` <> %s LIMIT 1",
+                (self.school_id, code, subject_id),
+            )
+            if self.cursor.fetchone():
+                raise ValidationError('A subject with this code already exists at this school.')
+
+        if fields['code']:
+            self.cursor.execute(
+                f"UPDATE subjects SET `{fields['name']}` = %s, `{fields['code']}` = %s "
+                f"WHERE `{fields['id']}` = %s AND school_id = %s",
+                (name, code or None, subject_id, self.school_id),
+            )
+        else:
+            self.cursor.execute(
+                f"UPDATE subjects SET `{fields['name']}` = %s "
+                f"WHERE `{fields['id']}` = %s AND school_id = %s",
+                (name, subject_id, self.school_id),
+            )
+        self.connection.commit()
+
+    def set_subject_active(self, subject_id: int, active: bool) -> None:
+        fields = self._subject_storage_columns()
+        if not fields['active']:
+            raise ValidationError('This subjects table does not support active status.')
+        self.cursor.execute(
+            f"UPDATE subjects SET `{fields['active']}` = %s "
+            f"WHERE `{fields['id']}` = %s AND school_id = %s",
+            (int(bool(active)), subject_id, self.school_id),
+        )
+        if self.cursor.rowcount != 1:
+            raise ValidationError('Subject not found for the active school.')
+        self.connection.commit()
 
     def get_allocated_subject_ids(self, class_id: int) -> List[int]:
         self.cursor.execute("SELECT subject_id FROM class_subjects WHERE class_id = %s AND is_active = TRUE AND school_id = %s", (class_id, self.school_id))
@@ -387,8 +614,73 @@ class ClassManagementService:
             raise e
 
     def get_active_teachers(self) -> List[Dict]:
-        self.cursor.execute("SELECT userNo, username, StaffID FROM users WHERE access_flag = 1 AND school_id = %s ORDER BY username", (self.school_id,))
+        self.cursor.execute(
+            "SELECT u.userNo, u.username, u.StaffID FROM users u "
+            "LEFT JOIN school_staff ss ON ss.user_id = u.userNo AND ss.school_id = u.school_id "
+            "WHERE u.access_flag = 1 AND u.school_id = %s "
+            "AND (NOT EXISTS (SELECT 1 FROM user_module_access configured "
+            "WHERE configured.school_id = u.school_id "
+            "AND configured.module_code IN ('classes', 'exams')) "
+            "OR (ss.status = 'active' AND ss.is_teacher = 1 "
+            "AND EXISTS (SELECT 1 FROM user_module_access uma "
+            "WHERE uma.user_id = u.userNo AND uma.school_id = u.school_id "
+            "AND uma.module_code = 'classes') "
+            "AND EXISTS (SELECT 1 FROM user_module_access uma "
+            "WHERE uma.user_id = u.userNo AND uma.school_id = u.school_id "
+            "AND uma.module_code = 'exams'))) "
+            "ORDER BY u.username",
+            (self.school_id,),
+        )
         return self.cursor.fetchall()
+
+    def get_teacher_assignment_history(self) -> List[Dict]:
+        eligibility = (
+            "CASE "
+            "WHEN u.userNo IS NULL THEN 'Account missing' "
+            "WHEN u.access_flag <> 1 THEN 'Login inactive' "
+            "WHEN NOT EXISTS (SELECT 1 FROM user_module_access configured "
+            "WHERE configured.school_id = u.school_id "
+            "AND configured.module_code IN ('classes', 'exams')) "
+            "THEN 'Eligible for new assignments (legacy access)' "
+            "WHEN ss.id IS NULL THEN 'Staff link missing' "
+            "WHEN ss.status <> 'active' OR ss.is_teacher <> 1 THEN 'Staff membership inactive' "
+            "WHEN NOT EXISTS (SELECT 1 FROM user_module_access uma "
+            "WHERE uma.user_id = u.userNo AND uma.school_id = u.school_id "
+            "AND uma.module_code = 'classes') "
+            "OR NOT EXISTS (SELECT 1 FROM user_module_access uma "
+            "WHERE uma.user_id = u.userNo AND uma.school_id = u.school_id "
+            "AND uma.module_code = 'exams') THEN 'Missing Classes or Exams access' "
+            "ELSE 'Eligible for new assignments' END"
+        )
+        self.cursor.execute(
+            "SELECT 'Class teacher' AS assignment_type, ct.teacher_id, "
+            "u.username, u.StaffID, c.class_name, ct.class_id, "
+            "ct.academic_year_id, NULL AS subject_id, ct.is_active, "
+            f"{eligibility} AS eligibility "
+            "FROM class_teachers ct "
+            "JOIN classes c ON c.classID = ct.class_id AND c.school_id = %s "
+            "LEFT JOIN users u ON u.userNo = ct.teacher_id AND u.school_id = %s "
+            "LEFT JOIN school_staff ss ON ss.user_id = u.userNo AND ss.school_id = %s "
+            "WHERE c.school_id = %s",
+            (self.school_id, self.school_id, self.school_id, self.school_id),
+        )
+        class_teacher_rows = self.cursor.fetchall()
+        self.cursor.execute(
+            "SELECT 'Subject teacher' AS assignment_type, ta.teacher_id, "
+            "u.username, u.StaffID, c.class_name, ta.class_id, "
+            "ta.academic_year_id, ta.subject_id, ta.is_active, "
+            f"{eligibility} AS eligibility "
+            "FROM teacher_allocations ta "
+            "JOIN classes c ON c.classID = ta.class_id AND c.school_id = ta.school_id "
+            "LEFT JOIN users u ON u.userNo = ta.teacher_id AND u.school_id = ta.school_id "
+            "LEFT JOIN school_staff ss ON ss.user_id = u.userNo AND ss.school_id = ta.school_id "
+            "WHERE ta.school_id = %s",
+            (self.school_id,),
+        )
+        subject_teacher_rows = self.cursor.fetchall()
+        # PyMySQL cursor adapters and compatible drivers may return either a
+        # list or tuple from fetchall(); normalize before combining the sets.
+        return list(class_teacher_rows or []) + list(subject_teacher_rows or [])
 
     @audit_log('set_class_teacher')
     def set_class_teacher(self, class_id: int, teacher_id: int, ay_id: int):
@@ -397,8 +689,15 @@ class ClassManagementService:
         self._assert_academic_year_belongs_to_school(ay_id)
         self.connection.begin()
         try:
-            self.cursor.execute("UPDATE class_teachers SET is_active = FALSE WHERE class_id = %s AND academic_year_id = %s AND school_id = %s", (class_id, ay_id, self.school_id))
-            self.cursor.execute("INSERT INTO class_teachers (teacher_id, class_id, academic_year_id, is_active, school_id) VALUES (%s, %s, %s, TRUE, %s)", (teacher_id, class_id, ay_id, self.school_id))
+            # The established schema has one row per class/year. Upsert the
+            # assignment so retries (including retries after a later subject
+            # allocation failed) do not collide with unique_class_year.
+            self.cursor.execute(
+                "INSERT INTO class_teachers (teacher_id, class_id, academic_year_id, is_active) "
+                "VALUES (%s, %s, %s, TRUE) "
+                "ON DUPLICATE KEY UPDATE teacher_id = VALUES(teacher_id), is_active = TRUE",
+                (teacher_id, class_id, ay_id),
+            )
             self.connection.commit()
         except Exception as e:
             self.connection.rollback()
@@ -413,8 +712,14 @@ class ClassManagementService:
         self.connection.begin()
         try:
             self.cursor.execute("UPDATE teacher_allocations SET is_active = FALSE WHERE class_id = %s AND subject_id = %s AND academic_year_id = %s AND school_id = %s", (class_id, subject_id, ay_id, self.school_id))
-            self.cursor.execute("INSERT INTO teacher_allocations (teacher_id, class_id, subject_id, academic_year_id, allocation_date, is_active, school_id) VALUES (%s, %s, %s, %s, CURDATE(), TRUE, %s)",
-                             (teacher_id, class_id, subject_id, ay_id, self.school_id))
+            self.cursor.execute(
+                "INSERT INTO teacher_allocations "
+                "(teacher_id, class_id, subject_id, academic_year_id, allocation_date, is_active, school_id) "
+                "VALUES (%s, %s, %s, %s, CURDATE(), TRUE, %s) "
+                "ON DUPLICATE KEY UPDATE teacher_id = VALUES(teacher_id), "
+                "allocation_date = VALUES(allocation_date), is_active = TRUE, school_id = VALUES(school_id)",
+                (teacher_id, class_id, subject_id, ay_id, self.school_id),
+            )
             self.connection.commit()
         except Exception as e:
             self.connection.rollback()
@@ -426,12 +731,12 @@ class ClassManagementService:
         if not class_details: raise ValidationError("Class not found")
 
         ay_id = class_details['academic_year_id']
-        self.cursor.execute("SELECT u.username, u.userNo, u.StaffID FROM class_teachers ct JOIN users u ON ct.teacher_id = u.userNo WHERE ct.class_id = %s AND ct.academic_year_id = %s AND ct.is_active = TRUE AND ct.school_id = %s", (class_id, ay_id, self.school_id))
+        self.cursor.execute("SELECT u.username, u.userNo, u.StaffID FROM class_teachers ct JOIN classes c ON c.classID = ct.class_id AND c.school_id = %s JOIN users u ON ct.teacher_id = u.userNo WHERE ct.class_id = %s AND ct.academic_year_id = %s AND ct.is_active = TRUE", (self.school_id, class_id, ay_id))
         class_teacher = self.cursor.fetchone()
 
         try:
              self.cursor.execute("""
-                SELECT s.subjectNo as subject_id, s.code, s.subjName as name, cs.is_compulsory, u.username as teacher_name, u.userNo as teacher_id
+                SELECT s.subjectNo as subject_id, s.code, s.subjectName as name, cs.is_compulsory, u.username as teacher_name, u.userNo as teacher_id
                 FROM class_subjects cs
                 JOIN subjects s ON cs.subject_id = s.subjectNo
                 LEFT JOIN teacher_allocations ta ON ta.class_id = cs.class_id AND ta.subject_id = s.subjectNo AND ta.is_active = TRUE AND ta.school_id = %s
@@ -557,7 +862,7 @@ class ClassManagementService:
     def get_subjects_for_class_form(self, class_id: int) -> List[Dict]:
         try:
             self.cursor.execute("""
-                SELECT s.subjectNo as id, s.code, s.subjName as name
+                SELECT s.subjectNo as id, s.code, s.subjectName as name
                 FROM class_subjects cs
                 JOIN subjects s ON cs.subject_id = s.subjectNo
                 WHERE cs.class_id = %s AND cs.is_active = TRUE AND cs.school_id = %s AND s.school_id = %s

@@ -11,5 +11,9 @@ node_modules
 dist
 output
 *.sqlite3
+*.db
+*.sqlite
+local_backup.sql
+backup_*.sql
 Finance Domain/
 Uniform_issuance_app-main/

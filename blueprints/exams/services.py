@@ -176,13 +176,13 @@ class ExamManagementService:
         try:
             self.cursor.execute(
                 """
-                SELECT s.subjectNo as id, s.code, s.subjName as name,
+                SELECT s.subjectNo as id, s.code, s.subjectName as name,
                        cs.is_compulsory
                 FROM class_subjects cs
                 JOIN subjects s ON s.subjectNo = cs.subject_id
                 WHERE cs.class_id = %s AND cs.school_id = %s
                   AND cs.is_active = TRUE AND s.school_id = %s
-                ORDER BY s.code, s.subjName
+                ORDER BY s.code, s.subjectName
                 """,
                 (class_id, self.school_id, self.school_id),
             )
@@ -1632,7 +1632,7 @@ class ExamManagementService:
             SELECT
                 ec.class_id,
                 c.display_name as class_name,
-                s.subjName as subject_name,
+                s.subjectName as subject_name,
                 cs.subject_id,
                 si.AdmNo,
                 CONCAT(si.FName, ' ', si.SName) as student_name
@@ -1668,7 +1668,7 @@ class ExamManagementService:
                   )
               )
               AND (em.id IS NULL OR (em.mark IS NULL AND em.is_absent = FALSE))
-            ORDER BY c.display_name, s.subjName, si.AdmNo
+            ORDER BY c.display_name, s.subjectName, si.AdmNo
         """
         self.cursor.execute(sql, (exam_id, self.school_id))
         return self.cursor.fetchall()

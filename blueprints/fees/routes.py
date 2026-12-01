@@ -1436,7 +1436,7 @@ def bulk_debit_term():
     connection.close()
     return render_template('bulk_debit_term.html', **context)
 
-@fees_bp.route('/admin/fees/student/<int:admno>/invoice', methods=['POST'])
+@fees_bp.route('/admin/fees/student/<admno>/invoice', methods=['POST'])
 @login_required
 @admin_required
 def invoice_individual_student(admno):
@@ -1489,7 +1489,7 @@ def api_statement():
         return jsonify({'success': False, 'message': str(e)}), 400
     finally: connection.close()
 
-@fees_bp.route('/admin/fees/student/<int:admno>/statement')
+@fees_bp.route('/admin/fees/student/<admno>/statement')
 @login_required
 def student_statement(admno):
     connection = get_db_connection()
@@ -1543,7 +1543,7 @@ def student_statement(admno):
         connection.close()
 
 
-@fees_bp.route('/api/fees/student/<int:admno>/account-statement')
+@fees_bp.route('/api/fees/student/<admno>/account-statement')
 @login_required
 def api_student_account_statement(admno):
     connection = get_db_connection()
@@ -1559,7 +1559,7 @@ def api_student_account_statement(admno):
         connection.close()
 
 
-@fees_bp.route('/admin/fees/student/<int:admno>/statement/pdf')
+@fees_bp.route('/admin/fees/student/<admno>/statement/pdf')
 @login_required
 def export_student_statement_pdf(admno):
     connection = get_db_connection()
@@ -1628,7 +1628,7 @@ def export_student_statement_pdf(admno):
         connection.close()
 
 
-@fees_bp.route('/admin/fees/student/<int:admno>/statement/email', methods=['POST'])
+@fees_bp.route('/admin/fees/student/<admno>/statement/email', methods=['POST'])
 @login_required
 @admin_required
 def email_student_statement(admno):
@@ -1773,7 +1773,7 @@ def api_category_change_preflight():
     finally:
         connection.close()
 
-@fees_bp.route('/admin/fees/student/<int:admno>/replace-category-invoice', methods=['POST'])
+@fees_bp.route('/admin/fees/student/<admno>/replace-category-invoice', methods=['POST'])
 @login_required
 @admin_required
 def replace_category_invoice(admno):
@@ -2379,7 +2379,7 @@ def subscribe_optional_service():
     return redirect(request.referrer or url_for('fees.manage_optional_services'))
 
 
-@fees_bp.route('/admin/fees/student/<int:admno>/billing-profile', methods=['GET', 'POST'])
+@fees_bp.route('/admin/fees/student/<admno>/billing-profile', methods=['GET', 'POST'])
 @login_required
 @admin_required
 def manage_student_billing_profile(admno):
@@ -2441,7 +2441,7 @@ def manage_student_billing_profile(admno):
         connection.close()
 
 
-@fees_bp.route('/api/fees/student/<int:admno>/billing-profile')
+@fees_bp.route('/api/fees/student/<admno>/billing-profile')
 @login_required
 def api_student_billing_profile(admno):
     connection = get_db_connection()

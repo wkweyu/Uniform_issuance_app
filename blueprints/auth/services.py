@@ -43,6 +43,9 @@ class AuthService:
     def create_user(self, school_id, username, password, staff_id, access_flag=1, is_admin=False):
         from models import User, db
         from .utils import hash_password
+
+        if staff_id:
+            raise ValueError("Create or link staff logins from the Staff Directory.")
         
         if User.query.filter_by(username=username, school_id=school_id).first():
             raise Exception("Username already exists in this school.")
@@ -52,7 +55,7 @@ class AuthService:
             pwd=hash_password(password),
             access_flag=access_flag,
             TA=1 if is_admin else 0,
-            StaffID=staff_id,
+            StaffID=None,
             school_id=school_id
         )
         db.session.add(user)

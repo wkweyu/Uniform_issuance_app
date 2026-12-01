@@ -5,6 +5,20 @@
     <h1 class="text-3xl font-bold mb-6 text-gray-800">Admin Settings</h1>
     
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+
+        <!-- Staff Directory Card -->
+        <div class="bg-white rounded-lg shadow-md border-t-4 border-cyan-600 p-6">
+            <div class="flex items-center mb-4">
+                <div class="bg-cyan-100 p-3 rounded-full">
+                    <i class="fas fa-id-badge text-cyan-700 text-xl"></i>
+                </div>
+                <h2 class="text-xl font-semibold ml-4">Staff Directory</h2>
+            </div>
+            <p class="text-gray-600 mb-4">Manage school staff employment, optional login links, and payroll enrollment.</p>
+            <a href="{{ url_for('staff.directory') }}" class="block w-full bg-cyan-700 text-white py-2 px-4 rounded text-center hover:bg-cyan-800">
+                Manage Staff
+            </a>
+        </div>
         
         <!-- School Profile Card -->
         <div class="bg-white rounded-lg shadow-md border-t-4 border-blue-500 p-6">
@@ -61,6 +75,20 @@
             <p class="text-gray-600 mb-4">Manage school classes and student assignments.</p>
             <a href="{{ url_for('classes.manage_classes') }}" class="block w-full bg-purple-600 text-white py-2 px-4 rounded text-center hover:bg-purple-700">
                 Manage Classes
+            </a>
+        </div>
+
+        <!-- Academic Years Card -->
+        <div class="bg-white rounded-lg shadow-md p-6">
+            <div class="flex items-center mb-4">
+                <div class="bg-indigo-100 p-3 rounded-full">
+                    <i class="fas fa-calendar-check text-indigo-600 text-xl"></i>
+                </div>
+                <h2 class="text-xl font-semibold ml-4">Academic Years</h2>
+            </div>
+            <p class="text-gray-600 mb-4">Configure school-year dates and select the active year for classes.</p>
+            <a href="{{ url_for('classes.manage_academic_years') }}" class="block w-full bg-indigo-600 text-white py-2 px-4 rounded text-center hover:bg-indigo-700">
+                Manage Academic Years
             </a>
         </div>
 

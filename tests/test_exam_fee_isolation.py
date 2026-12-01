@@ -8,14 +8,30 @@ from blueprints.classes.services import ClassManagementService
 from blueprints.fees.services import FeesService
 
 
+_TEST_TABLE_COLUMNS = {
+    'uniform_term_dates': {'academic_year_id', 'year', 'school_id'},
+    'fee_payments': {
+        'school_id', 'receiving_account_id', 'cashier_session_id', 'reposted_payment_id',
+    },
+    'fee_receipts': {'school_id'},
+    'fee_payment_allocations': {'school_id'},
+    'fee_structures': {'school_id', 'status'},
+    'student_billing_profiles': {'fee_structure_version_id', 'school_id'},
+    'student_waivers': {'school_id', 'allocation_mode'},
+    'fee_voteheads': {'code', 'school_id'},
+}
+
+
 class RecordingCursor:
     def __init__(self, responses=None):
         self.responses = list(responses or [])
         self.executed = []
         self.lastrowid = 0
+        self.last_query = ''
 
     def execute(self, query, params=None):
         self.executed.append((query, params))
+        self.last_query = query
 
     def fetchone(self):
         if not self.responses:
@@ -26,6 +42,15 @@ class RecordingCursor:
         return value
 
     def fetchall(self):
+        normalized_query = self.last_query.strip().lower()
+        if normalized_query.startswith('show columns from '):
+            table_name = normalized_query.split('show columns from ', 1)[1].strip().strip('`').split()[0]
+            if self.responses and self.responses[0][0] == 'all':
+                columns = self.responses[0][1]
+                if columns and all(isinstance(row, dict) and 'Field' in row for row in columns):
+                    self.responses.pop(0)
+                    return columns
+            return [{'Field': column} for column in sorted(_TEST_TABLE_COLUMNS.get(table_name, set()))]
         if not self.responses:
             return []
         response_type, value = self.responses.pop(0)

@@ -56,6 +56,73 @@ EARNING_ENTRIES = {
 }
 
 
+def _unambiguous_membership_staff_ids(cursor, school_id):
+    cursor.execute(
+        "SELECT COUNT(*) AS table_count FROM information_schema.tables "
+        "WHERE table_schema = DATABASE() AND table_name = 'school_staff' "
+        "AND table_type = 'BASE TABLE'"
+    )
+    if not cursor.fetchone()['table_count']:
+        raise RuntimeError(
+            "Apply the staff directory migration and explicitly reconcile school memberships before importing payroll."
+        )
+    cursor.execute(
+        "SELECT staff_id FROM school_staff GROUP BY staff_id "
+        "HAVING COUNT(*) = 1 "
+        "AND SUM(school_id = %s AND status = 'active') = 1",
+        (school_id,),
+    )
+    return {row['staff_id'] for row in cursor.fetchall()}
+
+
+def _legacy_staff_columns(cursor):
+    """Return legacy staff columns available in this schema, without assuming a version."""
+    cursor.execute(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_schema = DATABASE() AND table_name = 'staff'"
+    )
+    return {row['column_name'].lower() for row in cursor.fetchall()}
+
+
+def _log_ambiguous_legacy_memberships(cursor):
+    """Report only an aggregate count; never guess the owner of legacy payroll rows."""
+    cursor.execute(
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' "
+        "AND table_name IN ('acc_salary', 'acc_payslip')"
+    )
+    available = {row['table_name'].lower() for row in cursor.fetchall()}
+    legacy_checks = []
+    if 'acc_salary' in available:
+        legacy_checks.append(
+            "EXISTS (SELECT 1 FROM acc_salary a WHERE "
+            "CONVERT(a.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(ss.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci)"
+        )
+    if 'acc_payslip' in available:
+        legacy_checks.append(
+            "EXISTS (SELECT 1 FROM acc_payslip p WHERE "
+            "CONVERT(p.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(ss.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci)"
+        )
+    if not legacy_checks:
+        return 0
+    cursor.execute(
+        "SELECT COUNT(*) AS count FROM ("
+        "SELECT ss.staff_id FROM school_staff ss "
+        "WHERE " + " OR ".join(legacy_checks) + " "
+        "GROUP BY ss.staff_id HAVING COUNT(DISTINCT ss.school_id) > 1"
+        ") ambiguous"
+    )
+    count = int(cursor.fetchone()['count'])
+    if count:
+        logger.warning(
+            "Skipped legacy payroll for %s staff identities with memberships at multiple schools.",
+            count,
+        )
+    return count
+
+
 def get_connection():
     """Get database connection from environment."""
     from dotenv import load_dotenv
@@ -84,22 +151,48 @@ def migrate_employees(cursor, school_id, dry_run=True):
     """
     logger.info("--- Migrating Employees ---")
 
-    # Get staff not already in payroll_employees
+    _log_ambiguous_legacy_memberships(cursor)
+    unambiguous_ids = _unambiguous_membership_staff_ids(cursor, school_id)
+    if not unambiguous_ids:
+        logger.info("Employees: no unambiguous school memberships to import.")
+        return 0, 0
+
+    staff_columns = _legacy_staff_columns(cursor)
+    optional_staff_fields = ('transfered', 'istsc', 'kraPin_no', 'bankAcc', 'bankID')
+    selected_fields = ['s.staffID'] + [
+        f"s.`{field}`" for field in optional_staff_fields
+        if field.lower() in staff_columns
+    ]
     cursor.execute(
-        "SELECT s.* FROM staff s "
-        "LEFT JOIN payroll_employees pe ON s.staffID = pe.staff_id AND pe.school_id = %s "
-        "WHERE pe.id IS NULL AND s.transfered != 'YES'",
-        (school_id,),
+        "SELECT " + ', '.join(selected_fields) + " FROM staff s "
+        "JOIN school_staff ss ON "
+        "CONVERT(ss.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+        "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci "
+        "AND ss.school_id = %s AND ss.status = 'active' "
+        "LEFT JOIN payroll_employees pe ON "
+        "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+        "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci "
+        "AND pe.school_id = %s "
+        "WHERE pe.id IS NULL",
+        (school_id, school_id),
     )
-    staff_records = cursor.fetchall()
+    staff_records = [
+        row for row in cursor.fetchall()
+        if row.get('staffID') in unambiguous_ids and row.get('transfered') != 'YES'
+    ]
     logger.info(f"Found {len(staff_records)} staff not yet on payroll.")
 
     # Try to get basic salary from most recent acc_salary record
+    staff_ids = [record['staffID'] for record in staff_records]
+    if not staff_ids:
+        logger.info("Employees: 0 created, 0 skipped.")
+        return 0, 0
+    placeholders = ', '.join(['%s'] * len(staff_ids))
     cursor.execute(
-        "SELECT staffID, MAX(amount) AS latest_salary "
-        "FROM acc_salary "
-        "WHERE mode = 'salary' OR code = 'salary' "
-        "GROUP BY staffID"
+        "SELECT staffID, MAX(amount) AS latest_salary FROM acc_salary "
+        "WHERE (mode = 'salary' OR code = 'salary') "
+        f"AND staffID IN ({placeholders}) GROUP BY staffID",
+        tuple(staff_ids),
     )
     salary_lookup = {r['staffID']: Decimal(str(r['latest_salary'])) for r in cursor.fetchall()}
 
@@ -109,7 +202,7 @@ def migrate_employees(cursor, school_id, dry_run=True):
         staff_id = s['staffID']
         basic_salary = salary_lookup.get(staff_id, ZERO)
         if basic_salary <= ZERO:
-            logger.warning(f"  SKIP {staff_id}: no salary data found.")
+            logger.warning("  SKIP one eligible staff record: no salary data found.")
             skipped += 1
             continue
 
@@ -129,7 +222,7 @@ def migrate_employees(cursor, school_id, dry_run=True):
             )
             created += 1
         else:
-            logger.info(f"  [DRY] Would create employee: {staff_id}, salary={basic_salary}, source={salary_source}")
+            logger.info("  [DRY] Would create one eligible employee profile.")
             created += 1
 
     logger.info(f"Employees: {created} created, {skipped} skipped (no salary data).")
@@ -142,6 +235,8 @@ def migrate_employee_components(cursor, school_id, dry_run=True):
     Uses latest payslip amounts per staff member.
     """
     logger.info("--- Migrating Employee Components ---")
+    _log_ambiguous_legacy_memberships(cursor)
+    unambiguous_ids = _unambiguous_membership_staff_ids(cursor, school_id)
 
     # Get component code mapping for this school
     cursor.execute(
@@ -159,19 +254,27 @@ def migrate_employee_components(cursor, school_id, dry_run=True):
         "SELECT id, staff_id FROM payroll_employees WHERE school_id = %s",
         (school_id,),
     )
-    emp_lookup = {r['staff_id']: r['id'] for r in cursor.fetchall()}
+    emp_lookup = {
+        r['staff_id']: r['id'] for r in cursor.fetchall()
+        if r['staff_id'] in unambiguous_ids
+    }
+    if not emp_lookup:
+        logger.info("Components: no unambiguous school memberships to import.")
+        return 0
 
     # Get entry definitions
     cursor.execute("SELECT * FROM acc_payslip_entry")
     entry_defs = {r['payslipEntryID']: r for r in cursor.fetchall()}
 
     # Get latest payslip amounts per staff (most recent paidFor)
+    placeholders = ', '.join(['%s'] * len(emp_lookup))
     cursor.execute(
         "SELECT staffID, payslipEntryID, amount "
         "FROM acc_payslip ap "
         "WHERE paidFor = ("
         "    SELECT MAX(paidFor) FROM acc_payslip WHERE staffID = ap.staffID"
-        ") AND amount > 0"
+        f") AND amount > 0 AND staffID IN ({placeholders})",
+        tuple(emp_lookup),
     )
     latest_entries = cursor.fetchall()
 
@@ -215,9 +318,9 @@ def migrate_employee_components(cursor, school_id, dry_run=True):
                     )
                     total_components += 1
                 except Exception as e:
-                    logger.error(f"  Error for {staff_id}/{comp_code}: {e}")
+                    logger.error("  Unable to import one employee component: %s", e)
             else:
-                logger.info(f"  [DRY] {staff_id} → {comp_code}={amount}")
+                logger.info("  [DRY] Would import one eligible employee component.")
                 total_components += 1
 
     logger.info(f"Components: {total_components} mapped.")
@@ -230,13 +333,24 @@ def migrate_historical_payroll(cursor, school_id, dry_run=True):
     Groups by paidFor (month) to create payroll_runs + payroll_lines.
     """
     logger.info("--- Migrating Historical Payroll Data ---")
+    _log_ambiguous_legacy_memberships(cursor)
+    unambiguous_ids = _unambiguous_membership_staff_ids(cursor, school_id)
+    if not unambiguous_ids:
+        logger.info("Historical payroll: no unambiguous school memberships to import.")
+        return 0, 0
 
     # Get payroll employee IDs
     cursor.execute(
         "SELECT id, staff_id FROM payroll_employees WHERE school_id = %s",
         (school_id,),
     )
-    emp_lookup = {r['staff_id']: r['id'] for r in cursor.fetchall()}
+    emp_lookup = {
+        r['staff_id']: r['id'] for r in cursor.fetchall()
+        if r['staff_id'] in unambiguous_ids
+    }
+    if not emp_lookup:
+        logger.info("Historical payroll: no unambiguous payroll profiles to import.")
+        return 0, 0
 
     # Get entry definitions for deduction identification
     cursor.execute("SELECT * FROM acc_payslip_entry")
@@ -244,7 +358,10 @@ def migrate_historical_payroll(cursor, school_id, dry_run=True):
 
     # Get distinct pay periods from acc_salary
     cursor.execute(
-        "SELECT DISTINCT paidFor FROM acc_salary WHERE paidFor != '' ORDER BY paidFor"
+        "SELECT DISTINCT paidFor FROM acc_salary "
+        f"WHERE paidFor != '' AND staffID IN ({', '.join(['%s'] * len(emp_lookup))}) "
+        "ORDER BY paidFor",
+        tuple(emp_lookup),
     )
     periods = [r['paidFor'] for r in cursor.fetchall()]
     logger.info(f"Found {len(periods)} historical pay periods.")
@@ -269,15 +386,18 @@ def migrate_historical_payroll(cursor, school_id, dry_run=True):
 
         # Get salary records for this period
         cursor.execute(
-            "SELECT staffID, amount FROM acc_salary WHERE paidFor = %s",
-            (period,),
+            "SELECT staffID, amount FROM acc_salary WHERE paidFor = %s "
+            f"AND staffID IN ({', '.join(['%s'] * len(emp_lookup))})",
+            (period, *emp_lookup.keys()),
         )
         salary_records = cursor.fetchall()
 
         # Get payslip entries for this period
         cursor.execute(
-            "SELECT staffID, payslipEntryID, amount FROM acc_payslip WHERE paidFor = %s AND amount > 0",
-            (period,),
+            "SELECT staffID, payslipEntryID, amount FROM acc_payslip "
+            "WHERE paidFor = %s AND amount > 0 "
+            f"AND staffID IN ({', '.join(['%s'] * len(emp_lookup))})",
+            (period, *emp_lookup.keys()),
         )
         payslip_records = cursor.fetchall()
 
@@ -290,7 +410,7 @@ def migrate_historical_payroll(cursor, school_id, dry_run=True):
             continue
 
         if dry_run:
-            logger.info(f"  [DRY] Would create run for {pay_period} with {len(salary_records)} staff")
+            logger.info(f"  [DRY] Would create historical payroll run for {pay_period} with {len(salary_records)} eligible employees.")
             runs_created += 1
             lines_created += len(salary_records)
             continue
@@ -395,7 +515,7 @@ def migrate_historical_payroll(cursor, school_id, dry_run=True):
                 )
                 lines_created += 1
             except Exception as e:
-                logger.error(f"  Error inserting line for {staff_id}/{pay_period}: {e}")
+                logger.error("  Unable to insert one eligible historical payroll line: %s", e)
                 continue
 
             run_totals['total_gross'] += gross

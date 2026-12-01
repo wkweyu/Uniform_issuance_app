@@ -40,14 +40,16 @@
     </div>
 
     <div>
-      <label class="block text-sm font-medium">Driver:</label>
-      <input
-        type="text"
-        name="driver_name"
-        oninput="this.value = this.value.toUpperCase()"
-        class="w-full border px-3 py-2 rounded"
-        placeholder="John Doe"
-      />
+      <label class="block text-sm font-medium">Driver (Transport support staff):</label>
+      <select name="driver_membership_id" required class="w-full border px-3 py-2 rounded"><option value="">Select driver</option>
+        {% for member in transport_staff %}<option value="{{ member.id }}">{{ member.full_name }} — {{ member.staff_id }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Co-driver (Transport support staff):</label>
+      <select name="co_driver_membership_id" required class="w-full border px-3 py-2 rounded"><option value="">Select co-driver</option>
+        {% for member in transport_staff %}<option value="{{ member.id }}">{{ member.full_name }} — {{ member.staff_id }}</option>{% endfor %}
+      </select>
     </div>
     <div class="mb-4">
       <label class="block text-sm mb-1">Initial Odometer Reading (KM):</label>
@@ -79,7 +81,7 @@
         <th class="border p-2">Reg Number</th>
         <th class="border p-2">Make</th>
         <th class="border p-2">Capacity</th>
-        <th class="border p-2">Driver</th>
+        <th class="border p-2">Driver / Co-driver</th>
         <th class="border p-2">Odometer (KM)</th>
         <th class="border p-2 text-center">Actions</th>
       </tr>
@@ -91,7 +93,7 @@
         <td class="border p-2">{{ bus.reg_no }}</td>
         <td class="border p-2">{{ bus.model or bus.make or 'N/A' }}</td>
         <td class="border p-2 text-center">{{ bus.capacity or 'N/A' }}</td>
-        <td class="border p-2">{{ bus.driver_name or 'N/A' }}</td>
+        <td class="border p-2">{{ bus.assigned_driver or bus.driver_name or 'N/A' }} / {{ bus.assigned_co_driver or 'Not assigned' }}</td>
         <td class="border p-2">{{ bus.current_mileage }}</td>
         <td class="border p-2 text-center space-x-2">
           <a

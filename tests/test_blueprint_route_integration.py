@@ -21,6 +21,24 @@ import blueprints.classes.routes as classes_routes
 from models import School
 
 
+def test_student_routes_accept_alphanumeric_admission_numbers(app):
+    adapter = app.url_map.bind('localhost')
+    expected_endpoints = {
+        ('/student/QA-123', 'GET'): 'students.student_profile',
+        ('/student/QA-123/edit', 'GET'): 'students.edit_student',
+        ('/student/QA-123/toggle_status', 'POST'): 'students.toggle_student_status',
+        ('/student/QA-123/statement', 'GET'): 'students.student_fee_statement',
+        ('/admin/fees/student/QA-123/statement', 'GET'): 'fees.student_statement',
+        ('/admin/fees/student/QA-123/statement/pdf', 'GET'): 'fees.export_student_statement_pdf',
+        ('/api/fees/student/QA-123/account-statement', 'GET'): 'fees.api_student_account_statement',
+    }
+
+    for (path, method), endpoint in expected_endpoints.items():
+        matched_endpoint, values = adapter.match(path, method=method)
+        assert matched_endpoint == endpoint
+        assert values['admno'] == 'QA-123'
+
+
 class DummyConnection:
     def close(self):
         return None
@@ -703,6 +721,7 @@ class ClassServiceStub:
     create_class_error = None
     promote_students_error = None
     stream_error = None
+    academic_year_error = None
 
     def __init__(self, _connection, school_id=None):
         self.school_id = school_id
@@ -767,6 +786,17 @@ class ClassServiceStub:
         if getattr(self, "get_all_academic_years_error", None) is not None:
             raise self.get_all_academic_years_error
         return [{"id": 2026, "is_current": True, "name": "2026"}]
+
+    def create_academic_year(self, year, name, start_date, end_date, is_current=False):
+        self.calls.append(("create_academic_year", year, name, start_date, end_date, is_current))
+        if self.academic_year_error is not None:
+            raise self.academic_year_error
+        return 17
+
+    def set_current_academic_year(self, academic_year_id):
+        self.calls.append(("set_current_academic_year", academic_year_id))
+        if self.academic_year_error is not None:
+            raise self.academic_year_error
 
     def get_active_classes(self):
         self.calls.append(("get_active_classes",))
@@ -845,6 +875,10 @@ class TransportServiceStub:
     def get_buses(self):
         self.calls.append(("get_buses",))
         return [{"id": 1, "reg_no": "KAA 123A", "model": "ISUZU NQR", "make": "ISUZU NQR", "driver_name": "Jane", "capacity": 45, "current_mileage": 12000}]
+
+    def get_transport_staff(self):
+        self.calls.append(("get_transport_staff",))
+        return []
 
     def get_bus_by_id(self, bus_id):
         self.calls.append(("get_bus_by_id", bus_id))
@@ -949,6 +983,124 @@ def _create_school(db_session):
     db_session.add(school)
     db_session.commit()
     return school
+
+
+def test_manual_admission_allows_blank_number_and_uses_service_generated_id(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(students_routes, "get_db_connection", lambda: DummyConnection())
+
+    class AdmissionServiceStub:
+        calls = []
+
+        def __init__(self, _connection):
+            self.school_id = school.id
+
+        def get_class_details(self, class_id):
+            assert class_id == 17
+            return {"stream_code": "A", "academic_year_id": 2026}
+
+        def check_admno_exists(self, _admno):
+            return False
+
+        def admit_student(self, student_data, _parent_data, class_id, academic_year_id):
+            self.calls.append((student_data["admno"], class_id, academic_year_id))
+            return student_data["admno"] or "2026006"
+
+        def get_classes(self):
+            return []
+
+        def get_transport_routes(self):
+            return []
+
+    class StudentFeesStub:
+        def __init__(self, _connection, school_id=None):
+            self.school_id = school_id
+
+        def get_student_groups(self, active_only=True):
+            return []
+
+    monkeypatch.setattr(students_routes, "StudentService", AdmissionServiceStub)
+    monkeypatch.setattr(students_routes, "FeesService", StudentFeesStub)
+
+    response = client.post(
+        "/admit",
+        data={
+            "admno": "",
+            "fname": "Jane",
+            "lname": "Doe",
+            "gender": "F",
+            "category": "Day",
+            "class_id": "17",
+            "parent_phone": "0700000000",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/print_admission_form/2026006")
+    assert AdmissionServiceStub.calls == [("", 17, 2026)]
+
+
+def test_manual_admission_keeps_explicit_admission_number(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(students_routes, "get_db_connection", lambda: DummyConnection())
+
+    class AdmissionServiceStub:
+        def __init__(self, _connection):
+            self.school_id = school.id
+
+        def get_class_details(self, _class_id):
+            return {"stream_code": "A", "academic_year_id": 2026}
+
+        def check_admno_exists(self, _admno):
+            return False
+
+        def admit_student(self, student_data, _parent_data, _class_id, _academic_year_id):
+            return student_data["admno"]
+
+        def get_classes(self):
+            return []
+
+        def get_transport_routes(self):
+            return []
+
+    class StudentFeesStub:
+        def __init__(self, _connection, school_id=None):
+            self.school_id = school_id
+
+        def get_student_groups(self, active_only=True):
+            return []
+
+    monkeypatch.setattr(students_routes, "StudentService", AdmissionServiceStub)
+    monkeypatch.setattr(students_routes, "FeesService", StudentFeesStub)
+
+    response = client.post(
+        "/admit",
+        data={
+            "admno": "LEGACY-001",
+            "fname": "Jane",
+            "lname": "Doe",
+            "gender": "F",
+            "category": "Day",
+            "class_id": "17",
+            "parent_phone": "0700000000",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/print_admission_form/LEGACY-001")
+
+
+def test_manual_admission_number_is_optional_in_form():
+    template = (Path(__file__).resolve().parents[1] / "templates" / "student.html").read_text(encoding="utf-8")
+
+    admission_input = template.split('id="admno"', 1)[0].rsplit("<input", 1)[-1]
+    assert 'name="admno"' in admission_input
+    assert "required" not in admission_input
+    assert "leave blank to generate" in template
 
 
 def test_student_service_searches_normalized_full_name_for_bursar_lookup():
@@ -1697,8 +1849,8 @@ def test_individual_invoice_route_posts_standard_and_manual_modes(client, db_ses
     assert standard_response.status_code == 200
     assert standard_response.json == {'success': True, 'ledger_ids': [91]}
     assert FeesServiceStub.last_instance.calls == [
-        ('get_student_fee_structure', 1001, 3),
-        ('invoice_student', 1001, 2026, 3, 81, 10, None),
+        ('get_student_fee_structure', '1001', 3),
+        ('invoice_student', '1001', 2026, 3, 81, 10, None),
     ]
 
     manual_response = client.post('/admin/fees/student/1001/invoice', data={
@@ -1707,7 +1859,7 @@ def test_individual_invoice_route_posts_standard_and_manual_modes(client, db_ses
     })
     assert manual_response.status_code == 200
     assert FeesServiceStub.last_instance.calls == [
-        ('invoice_student', 1001, 2026, 3, 0, 10, [{'votehead_id': 4, 'amount': Decimal('1250.50')}]),
+        ('invoice_student', '1001', 2026, 3, 0, 10, [{'votehead_id': 4, 'amount': Decimal('1250.50')}]),
     ]
 
 
@@ -1905,6 +2057,7 @@ def test_fees_student_context_returns_ledger_outstanding_voteheads(client, db_se
         "payments": 650.0,
         "credits": 0.0,
         "net_due": 850.0,
+        "opening_balance": 0.0,
     }
     assert response.json["term_invoices"] == [
         {"reference_no": "INV-1001-2026-3", "issued_on": "2026-01-15", "amount": 1500.0, "item_count": 1}
@@ -2092,7 +2245,7 @@ def test_transport_manage_buses_route_rejects_invalid_capacity_before_service_ca
 
     assert response.status_code == 200
     assert b"manage_buses.html:1" in response.data
-    assert TransportServiceStub.last_instance.calls == [("get_buses",)]
+    assert TransportServiceStub.last_instance.calls == [("get_buses",), ("get_transport_staff",)]
     with client.session_transaction() as session:
         assert session.get("_flashes")[-1] == ("error", "capacity is required and must be a valid integer.")
 
@@ -2227,6 +2380,62 @@ def test_class_create_route_rejects_invalid_academic_year_before_service_call(cl
     assert all(call[0] != "create_class" for call in ClassServiceStub.last_instance.calls)
     with client.session_transaction() as session:
         assert session.get("_flashes")[-1] == ("error", "Error creating class: academic_year_id is required and must be a valid integer.")
+
+
+def test_manage_academic_years_route_lists_years_for_school(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(classes_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(classes_routes, "ClassManagementService", ClassServiceStub)
+
+    response = client.get("/admin/academic-years")
+
+    assert response.status_code == 200
+    assert b"Academic Years" in response.data
+    assert b"globally unique" in response.data
+    assert b"2026" in response.data
+    assert ClassServiceStub.last_instance.calls == [("get_all_academic_years",)]
+
+
+def test_manage_academic_years_route_creates_year_from_admin_form(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(classes_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(classes_routes, "ClassManagementService", ClassServiceStub)
+
+    response = client.post(
+        "/admin/academic-years",
+        data={
+            "year": "2027",
+            "name": "2027-2028",
+            "start_date": "2027-01-05",
+            "end_date": "2027-12-10",
+            "is_current": "on",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/admin/academic-years")
+    assert ClassServiceStub.last_instance.calls == [
+        ("create_academic_year", 2027, "2027-2028", "2027-01-05", "2027-12-10", True)
+    ]
+
+
+def test_set_current_academic_year_route_uses_service_and_preserves_redirect(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(classes_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(classes_routes, "ClassManagementService", ClassServiceStub)
+
+    response = client.post(
+        "/admin/academic-years/17/set-current",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/admin/academic-years")
+    assert ClassServiceStub.last_instance.calls == [("set_current_academic_year", 17)]
 
 
 def test_class_manage_streams_route_rejects_invalid_stream_id_before_service_call(client, db_session, monkeypatch):
@@ -4350,7 +4559,7 @@ def test_replace_category_invoice_route_forwards_audited_request(client, db_sess
     assert response.status_code == 200
     assert response.json["replacement_reference"] == "INV-REP-test"
     assert FeesServiceStub.last_instance.calls == [("replace_category_invoice", {
-        "admno": 1001, "year_id": 4, "term_id": 3, "new_category": "Boarding",
+        "admno": "1001", "year_id": 4, "term_id": 3, "new_category": "Boarding",
         "new_student_group_id": 7, "new_class_id": 18, "reason": "Boarding correction", "user_id": 10,
     })]
 

@@ -84,8 +84,24 @@ class FeesService:
     def _assert_term_belongs_to_school(self, term_id: int, year_id: Optional[int] = None) -> None:
         if year_id is None:
             self.cursor.execute("SELECT id FROM uniform_term_dates WHERE id = %s AND school_id = %s", (term_id, self.school_id))
+        elif self._table_has_column('uniform_term_dates', 'academic_year_id'):
+            self.cursor.execute(
+                "SELECT id FROM uniform_term_dates WHERE id = %s AND academic_year_id = %s AND school_id = %s",
+                (term_id, year_id, self.school_id),
+            )
+        elif self._table_has_column('uniform_term_dates', 'year'):
+            # Some deployed schemas relate terms to academic years by the year
+            # value instead of storing an academic_year_id foreign key.
+            self.cursor.execute("""
+                SELECT utd.id
+                FROM uniform_term_dates utd
+                JOIN academic_years ay
+                  ON CAST(utd.year AS CHAR) = CAST(ay.year AS CHAR)
+                 AND ay.school_id = utd.school_id
+                WHERE utd.id = %s AND ay.id = %s AND utd.school_id = %s
+            """, (term_id, year_id, self.school_id))
         else:
-            self.cursor.execute("SELECT id FROM uniform_term_dates WHERE id = %s AND academic_year_id = %s AND school_id = %s", (term_id, year_id, self.school_id))
+            raise FeesError('Unable to verify that the selected term belongs to this academic year.')
         if not self.cursor.fetchone():
             raise FeesError("Term not found for the active school.")
 
@@ -686,7 +702,7 @@ class FeesService:
     def create_account_adjustment(
         self, admno: int, adjustment_type: str, votehead_id: int, amount: Decimal,
         year_id: int, term_id: int, effective_date: str, reason: str,
-        supporting_reference: str, user_id: int,
+        supporting_reference: str, user_id: int, manage_transaction: bool = True,
     ) -> int:
         """Post an audited debit or credit note distinct from payments and waivers."""
         adjustment_type = (adjustment_type or '').strip().upper()
@@ -706,7 +722,8 @@ class FeesService:
             self._assert_academic_year_belongs_to_school(year_id)
             self._assert_term_belongs_to_school(term_id, year_id)
             self._assert_voteheads_belong_to_school([votehead_id])
-            self.connection.begin()
+            if manage_transaction:
+                self.connection.begin()
             self.cursor.execute("""
                 INSERT INTO fee_adjustments
                     (admno, academic_year_id, term_id, votehead_id, amount, adjustment_type, reason,
@@ -735,10 +752,12 @@ class FeesService:
                 (ledger_id, adjustment_id, self.school_id),
             )
             self._recalculate_student_ledger_balances(admno)
-            self.connection.commit()
+            if manage_transaction:
+                self.connection.commit()
             return adjustment_id
         except Exception as exc:
-            self.connection.rollback()
+            if manage_transaction:
+                self.connection.rollback()
             if isinstance(exc, FeesError):
                 raise
             raise FeesError(f'Adjustment posting failed: {str(exc)}')

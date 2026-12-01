@@ -18,6 +18,7 @@
     <div class="mb-6">
         <h1 class="text-3xl font-bold text-gray-800">👨‍🏫 Allocate Teacher</h1>
         <p class="text-gray-600 mt-2">Assign a teacher to teach a specific subject in a class</p>
+        <a href="{{ url_for('classes.teacher_assignment_history') }}" class="inline-block mt-2 text-blue-700 hover:underline">View teacher assignment history</a>
     </div>
 
     <div class="bg-white rounded-lg shadow p-6">
@@ -91,7 +92,14 @@
                     </option>
                     {% endfor %}
                 </select>
-                <p class="text-xs text-gray-500 mt-1">ℹ️ Only active teachers are shown. Create a new teacher account in Admin → Users if needed.</p>
+                {% if teacher_setup_needed %}
+                <div class="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                    <p>No eligible teachers are linked to this school yet. A teacher needs an active Teacher staff record, a linked active school login, and Classes and Exams access. For a legacy login, add the staff profile using its existing Staff ID, then link that login from the staff profile.</p>
+                    <a href="{{ url_for('staff.directory') }}" class="inline-block mt-2 font-semibold underline">Open Staff Directory to link or create a teacher login</a>
+                </div>
+                {% else %}
+                <p class="text-xs text-gray-500 mt-1">Only active teachers with a linked school login and Classes and Exams access are shown.</p>
+                {% endif %}
             </div>
 
             <!-- Allocation Summary -->
