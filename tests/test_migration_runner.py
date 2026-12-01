@@ -634,6 +634,23 @@ def test_subject_name_migration_preserves_legacy_subject_names():
     assert '`subjectName` = `subjName`' in sql
 
 
+def test_fee_votehead_group_columns_repair_follows_current_migration_chain():
+    migration_files = migrate_db._get_migration_files()
+    migration = 'migrations/075_repair_fee_votehead_group_columns.sql'
+
+    assert migration in migration_files
+    assert migration_files.index(
+        'migrations/074_align_class_allocation_student_id_with_canonical_admission_key.sql'
+    ) < migration_files.index(migration)
+
+    with open(migration, encoding='utf-8') as migration_file:
+        sql = migration_file.read()
+
+    assert 'ADD COLUMN IF NOT EXISTS `priority` INT NOT NULL DEFAULT 99' in sql
+    assert 'ADD COLUMN IF NOT EXISTS `is_mandatory` TINYINT(1) NOT NULL DEFAULT 1' in sql
+    assert 'ADD COLUMN IF NOT EXISTS `applicable_student_group_id` INT NULL DEFAULT NULL' in sql
+
+
 def test_exam_import_repair_skips_only_duplicate_create_after_original_applied():
     class ExistingExamImportBatchCursor:
         def __init__(self, *, prior_applied=True, table_exists=True):
