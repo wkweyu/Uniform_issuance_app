@@ -3,9 +3,34 @@
 {% block report_title %}Detailed Fee Structure Card{% endblock %}
 
 {% block content %}
+<style>
+    .fee-structure-table {
+        width: 100%;
+        table-layout: fixed;
+    }
+    .fee-structure-table th,
+    .fee-structure-table td {
+        padding: 0.65rem 0.45rem;
+        overflow-wrap: anywhere;
+        vertical-align: middle;
+    }
+    .fee-structure-table .component-column { width: 28%; }
+    .fee-structure-table .annual-column { width: 18%; }
+    .payment-details { page-break-inside: avoid; }
+    .payment-instructions { white-space: pre-line; }
+    @media print {
+        .fee-structure-table { font-size: 8pt; }
+        .fee-structure-table th,
+        .fee-structure-table td { padding: 5px 6px !important; }
+        .fee-card-table-wrap { overflow: visible !important; }
+        .fee-structure-content { width: 100% !important; }
+        .payment-details { margin-top: 6mm !important; }
+    }
+</style>
 {% if not is_pdf %}
 <div class="mb-6 no-print flex justify-between items-center bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
     <form class="flex flex-wrap gap-4 items-end flex-1">
+        <input type="hidden" name="sponsor_id" value="{{ sponsor_id or '' }}">
         <div class="w-32">
             <label class="block text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1">Year</label>
             <select name="year_id" class="w-full border-gray-200 rounded-lg text-xs font-bold focus:ring-blue-500 py-1.5 px-2">
@@ -50,7 +75,7 @@
             <button type="button" onclick="window.print()" class="bg-gray-100 text-gray-700 font-bold rounded-lg px-4 hover:bg-gray-200 transition flex items-center gap-2 border border-gray-200">
                 <i class="fas fa-print text-gray-400"></i> PRINT
             </button>
-            <a href="{{ url_for('fees.fee_structure_download', year_id=year_id, group_code=group_code, class_id=class_id, category=category) }}"
+            <a href="{{ url_for('fees.fee_structure_download', year_id=year_id, group_code=group_code, class_id=class_id, category=category, sponsor_id=sponsor_id or '') }}"
                class="bg-gray-800 text-white font-black rounded-lg px-4 hover:bg-black transition flex items-center gap-2 shadow-md uppercase tracking-widest text-[10px]">
                 <i class="fas fa-download"></i> DOWNLOAD
             </a>
@@ -62,12 +87,15 @@
 </div>
 {% endif %}
 
-<div class="print:border-0 print:shadow-none bg-white rounded-2xl overflow-hidden">
+<div class="fee-structure-content print:border-0 print:shadow-none bg-white rounded-2xl overflow-hidden">
     <!-- Document Section Header -->
     <div class="pt-2 pb-6 flex justify-between items-end border-b-2 border-gray-100 mb-6">
         <div>
             <span class="text-[10px] font-black text-blue-600 uppercase tracking-[0.2em] mb-1 block">Institutional Statement</span>
             <h2 class="text-2xl font-black text-gray-900 leading-tight">Master Fee Structure Breakdown</h2>
+            <p class="mt-1 text-sm font-semibold text-indigo-700">
+                {% if sponsor_name %}Sponsor: {{ sponsor_name }}{% else %}Standard fee structure{% endif %}
+            </p>
             <div class="mt-2 flex items-center gap-2 text-sm text-gray-500">
                 <span class="font-bold">Applicable to:</span>
                 <span class="px-2 py-0.5 bg-gray-100 text-gray-800 rounded font-black uppercase text-[11px]">{{ selected_label }}</span>
@@ -89,15 +117,16 @@
     </div>
     
     <!-- Professional Table Layout -->
-    <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
+    {% set term_width = 54 / (terms|length if terms|length else 1) %}
+    <div class="fee-card-table-wrap">
+        <table class="fee-structure-table text-left border-collapse">
             <thead>
                 <tr class="bg-gray-50 text-gray-700 text-[10px] font-black uppercase tracking-widest border-y border-gray-200">
-                    <th class="px-8 py-4 w-1/3">Financial Component (Votehead)</th>
+                    <th class="component-column">Financial Component (Votehead)</th>
                     {% for t in terms %}
-                    <th class="px-8 py-4 text-right">Term {{ t.term_number }}</th>
+                    <th class="text-right" style="width: {{ term_width }}%;">Term {{ t.term_number }}</th>
                     {% endfor %}
-                    <th class="px-8 py-4 text-right bg-gray-100/50">Yearly Aggregate</th>
+                    <th class="annual-column text-right bg-gray-100/50">Yearly Aggregate</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
@@ -108,61 +137,71 @@
 
                 {% for vid, v in data.items() %}
                 <tr class="hover:bg-blue-50/20 transition group border-b border-gray-50">
-                    <td class="px-8 py-4">
+                    <td>
                         <div class="font-black text-gray-900 text-xs uppercase">{{ v.name }}</div>
                     </td>
                     {% for t in terms %}
                     {% set amt = v.terms[t.id] or 0 %}
-                    <td class="px-8 py-4 text-right font-mono font-bold text-gray-600">{{ amt | currency }}</td>
+                    <td class="text-right font-mono font-bold text-gray-600">{{ amt | currency }}</td>
                     {% if totals.terms.update({t.id: totals.terms[t.id] + amt}) %}{% endif %}
                     {% endfor %}
-                    <td class="px-8 py-4 text-right font-black text-indigo-900 bg-gray-50 group-hover:bg-blue-50/50">{{ v.yearly | currency }}</td>
+                    <td class="text-right font-black text-indigo-900 bg-gray-50 group-hover:bg-blue-50/50">{{ v.yearly | currency }}</td>
                     {% set dummy = totals.update({'total': totals.total + v.yearly}) %}
                 </tr>
                 {% endfor %}
             </tbody>
             <tfoot>
                 <tr class="bg-gray-900 text-white font-black print:text-black print:bg-gray-100">
-                    <td class="px-8 py-5 uppercase tracking-widest text-[11px] border-y border-white/10">Grand Total Breakdown</td>
+                    <td class="uppercase tracking-widest text-[11px] border-y border-white/10">Grand Total</td>
                     {% for t in terms %}
-                    <td class="px-8 py-5 text-right text-lg border-y border-white/10">{{ totals.terms[t.id] | currency }}</td>
+                    <td class="text-right text-lg border-y border-white/10">{{ totals.terms[t.id] | currency }}</td>
                     {% endfor %}
-                    <td class="px-8 py-5 text-right text-[22px] bg-blue-600 print:bg-gray-200 border-y border-white/10">{{ totals.total | currency }}</td>
+                    <td class="text-right text-lg bg-blue-600 print:bg-gray-200 border-y border-white/10">{{ totals.total | currency }}</td>
                 </tr>
             </tfoot>
         </table>
     </div>
 
-    <!-- Official Footer Section -->
-    <div class="mt-8 pt-8 border-t-2 border-gray-900 border-dashed">
-        <div class="grid grid-cols-2 gap-16">
-            <div class="space-y-4">
-                <div class="bg-blue-50/80 p-4 rounded-xl border border-blue-100 no-print">
-                    <h5 class="text-[10px] font-black text-blue-800 uppercase tracking-widest mb-1.5 flex items-center">
-                        <i class="fas fa-info-circle mr-2"></i> Accountant's Policy
-                    </h5>
-                    <p class="text-[10px] text-blue-700 leading-relaxed font-bold">
-                        Fees are quoted in KES. This schedule remains valid for the specified academic period. 
-                        Payments should only be made via designated banking channels or M-Pesa paybill.
-                    </p>
-                </div>
-                <div class="text-[10px] text-gray-400 font-medium italic print:block">
-                    This is a protected institutional document. Duplicate or unauthorized modification is strictly prohibited.
-                </div>
+    <div class="payment-details mt-6 grid grid-cols-1 md:grid-cols-2 gap-5">
+        <section class="rounded-xl border border-gray-200 bg-gray-50 p-4">
+            <h3 class="text-sm font-black text-gray-900 uppercase tracking-wide mb-3">How to Pay School Fees</h3>
+            {% if school.bank_name or school.bank_branch or school.bank_account_name or school.bank_account_number %}
+            <dl class="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                {% if school.bank_name %}<dt class="font-bold text-gray-500">Bank</dt><dd class="font-semibold text-gray-900">{{ school.bank_name }}</dd>{% endif %}
+                {% if school.bank_branch %}<dt class="font-bold text-gray-500">Branch</dt><dd class="font-semibold text-gray-900">{{ school.bank_branch }}</dd>{% endif %}
+                {% if school.bank_account_name %}<dt class="font-bold text-gray-500">Account Name</dt><dd class="font-semibold text-gray-900">{{ school.bank_account_name }}</dd>{% endif %}
+                {% if school.bank_account_number %}<dt class="font-bold text-gray-500">Account Number</dt><dd class="font-semibold text-gray-900">{{ school.bank_account_number }}</dd>{% endif %}
+            </dl>
+            {% endif %}
+            {% if school.paybill_number %}
+            <div class="mt-3 rounded-lg bg-white border border-gray-200 p-3 text-xs">
+                <p><span class="font-bold text-gray-500">M-Pesa Paybill / Till:</span> <span class="font-black text-gray-900">{{ school.paybill_number }}</span></p>
+                {% if school.paybill_account %}<p class="mt-1"><span class="font-bold text-gray-500">Account / Reference:</span> <span class="font-semibold text-gray-900">{{ school.paybill_account }}</span></p>{% endif %}
             </div>
-            
-            <div class="flex flex-col items-center">
-                <div class="mb-4 text-center">
-                    <img src="{{ url_for('static', filename='images/school_seal.png') }}" class="h-20 opacity-10 mx-auto grayscale" alt="">
-                </div>
-                <div class="w-full h-0.5 bg-gray-900 mb-2"></div>
-                <p class="text-[10px] font-black text-gray-900 uppercase tracking-[0.2em] text-center">Bursar & Principal's Authorization</p>
-                <div class="mt-2 flex justify-between w-full text-[9px] text-gray-500 font-bold px-2">
-                    <span>Generated: {{ datetime.now().strftime('%d %b %Y %H:%M') }}</span>
-                    <span>Ref: FPS/{{ year_id }}/0{{ selected_label[:2]|upper }}</span>
-                </div>
+            {% endif %}
+            {% if school.payment_instructions %}
+            <p class="payment-instructions mt-3 text-xs leading-relaxed text-gray-700">{{ school.payment_instructions }}</p>
+            {% endif %}
+            {% if not (school.bank_name or school.bank_branch or school.bank_account_name or school.bank_account_number or school.paybill_number or school.payment_instructions) %}
+            <p class="text-xs text-gray-600">Please contact the school office for approved payment methods.</p>
+            {% endif %}
+            <p class="mt-3 text-[10px] text-gray-500">Use {{ school.school_currency or 'KES' }} and include the student admission number as the payment reference.</p>
+        </section>
+
+        <section class="flex flex-col justify-end">
+            <div class="mb-6 text-center">
+                {% if school.school_logo %}
+                <img src="{{ url_for('static', filename=school.school_logo) }}" class="h-14 max-w-[140px] object-contain mx-auto grayscale opacity-60" alt="">
+                {% endif %}
             </div>
-        </div>
+            <div class="w-full h-0.5 bg-gray-900 mb-2"></div>
+            <p class="text-[10px] font-black text-gray-900 uppercase tracking-[0.15em] text-center">Bursar & Principal Authorization</p>
+            <div class="mt-2 flex justify-between w-full text-[9px] text-gray-500 font-bold">
+                <span>Generated: {{ datetime.now().strftime('%d %b %Y') }}</span>
+                <span>Academic Year: {{ years|selectattr('id', 'equalto', year_id|int)|map(attribute='year')|first|default(year_id) }}</span>
+            </div>
+        </section>
     </div>
+    <p class="mt-5 text-[9px] text-gray-400 italic">This is a system-generated fee schedule. Please contact the school office if any payment detail needs clarification.</p>
 </div>
 {% endblock %}

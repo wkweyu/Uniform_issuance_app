@@ -172,6 +172,8 @@ class FeesServiceStub:
     record_payment_error = None
     duplicate_payment = None
     allocation_templates = []
+    sponsor_rows = []
+    sponsor_student_rows = []
 
     def __init__(self, _connection):
         self.school_id = 7
@@ -211,8 +213,30 @@ class FeesServiceStub:
         self.calls.append(("get_distinct_stream_codes",))
         return ["A"]
 
-    def get_fee_balances_report(self, academic_year_id=None, class_id=None, stream=None):
-        self.calls.append(("get_fee_balances_report", academic_year_id, class_id, stream))
+    def get_sponsors(self, active_only=True):
+        self.calls.append(("get_sponsors", active_only))
+        if active_only:
+            return [row for row in self.sponsor_rows if row.get('is_active')]
+        return list(self.sponsor_rows)
+
+    def get_sponsor_student_directory(self, sponsor_id=None, class_id=None, stream=None,
+                                      search=None, unassigned_only=False, limit=500):
+        self.calls.append((
+            "get_sponsor_student_directory", sponsor_id, class_id, stream,
+            search, unassigned_only, limit,
+        ))
+        return list(self.sponsor_student_rows)
+
+    def assign_students_sponsor(self, admnos, sponsor_id):
+        self.calls.append(("assign_students_sponsor", admnos, sponsor_id))
+        return {"updated": list(admnos), "unchanged": [], "skipped": []}
+
+    def get_sponsor_invoices(self, sponsor_id=None, year_id=None, term_id=None):
+        self.calls.append(("get_sponsor_invoices", sponsor_id, year_id, term_id))
+        return []
+
+    def get_fee_balances_report(self, academic_year_id=None, class_id=None, stream=None, sponsor_id=None):
+        self.calls.append(("get_fee_balances_report", academic_year_id, class_id, stream, sponsor_id))
         return []
 
     def get_terms_for_academic_year(self, academic_year_id):
@@ -338,8 +362,12 @@ class FeesServiceStub:
         self.calls.append(("get_student_groups", active_only))
         return [{"id": 3, "name": "Scholarship"}, {"id": 7, "name": "Boarding Support"}]
 
-    def bulk_invoice_classes(self, class_ids, year_id, term_id, user_id, specific_votehead_id=None, specific_amount=None):
-        self.calls.append(("bulk_invoice_classes", class_ids, year_id, term_id, user_id, specific_votehead_id, specific_amount))
+    def bulk_invoice_classes(self, class_ids, year_id, term_id, user_id, specific_votehead_id=None,
+                             specific_amount=None, sponsor_id=None, category=None, stream_code=None):
+        self.calls.append((
+            "bulk_invoice_classes", class_ids, year_id, term_id, user_id,
+            specific_votehead_id, specific_amount, sponsor_id, category, stream_code,
+        ))
         return 2
 
     def invoice_student(self, admno, year_id, term_id, structure_id, user_id, custom_items=None):
@@ -1809,7 +1837,9 @@ def test_bulk_invoice_forwards_standard_and_votehead_specific_requests(client, d
     standard_call = next(call for call in FeesServiceStub.last_instance.calls if call[0] == 'bulk_invoice_classes')
 
     assert standard_response.status_code == 200
-    assert standard_call == ('bulk_invoice_classes', [14, 15], 2026, 3, 10, None, None)
+    assert standard_call == (
+        'bulk_invoice_classes', [14, 15], 2026, 3, 10, None, None, None, None, None
+    )
 
     specific_response = client.post('/admin/fees/invoice', data={
         'class_ids': ['14'], 'year_id': '2026', 'term_id': '3',
@@ -1818,7 +1848,32 @@ def test_bulk_invoice_forwards_standard_and_votehead_specific_requests(client, d
     specific_call = next(call for call in FeesServiceStub.last_instance.calls if call[0] == 'bulk_invoice_classes')
 
     assert specific_response.status_code == 200
-    assert specific_call == ('bulk_invoice_classes', [14], 2026, 3, 10, 4, Decimal('1250.50'))
+    assert specific_call == (
+        'bulk_invoice_classes', [14], 2026, 3, 10, 4, Decimal('1250.50'),
+        None, None, None,
+    )
+
+
+def test_bulk_invoice_forwards_sponsor_category_and_stream_filters(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(fees_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(fees_routes, "FeesService", FeesServiceStub)
+    monkeypatch.setattr(fees_routes, "ClassManagementService", ClassServiceStub)
+
+    response = client.post('/admin/fees/invoice', data={
+        'class_ids': ['14'], 'year_id': '2026', 'term_id': '3',
+        'sponsor_id': '8', 'student_category': 'Day', 'stream_code': 'A',
+    })
+    invoice_call = next(
+        call for call in FeesServiceStub.last_instance.calls
+        if call[0] == 'bulk_invoice_classes'
+    )
+
+    assert response.status_code == 200
+    assert invoice_call == (
+        'bulk_invoice_classes', [14], 2026, 3, 10, None, None, 8, 'Day', 'A'
+    )
 
 
 def test_bulk_invoice_rejects_incomplete_votehead_selection_without_posting(client, db_session, monkeypatch):
@@ -4022,8 +4077,8 @@ def test_fee_revenue_analysis_report_exports_csv(client, db_session, monkeypatch
 
     assert response.status_code == 200
     assert response.headers['Content-Type'].startswith('text/csv')
-    assert b'Fee Revenue Analysis\r\nvotehead_name,invoiced_amount,debit_note_amount' in response.data
-    assert b'Tuition,1000' in response.data
+    assert b'Fee Revenue Analysis\r\nvotehead_name,finance_account_code,finance_account_name,invoiced_amount' in response.data
+    assert b'Tuition,,,1000' in response.data
 
 
 def test_fee_revenue_analysis_report_rejects_term_without_academic_year(client, db_session, monkeypatch):
@@ -4088,7 +4143,8 @@ def test_fee_balances_report_forwards_tenant_validated_filters(client, db_sessio
     assert response.data == b'report_fee_balances.html:A'
     assert FeesServiceStub.last_instance.calls == [
         ('get_distinct_stream_codes',),
-        ('get_fee_balances_report', 2026, 14, 'A'),
+        ('get_sponsors', False),
+        ('get_fee_balances_report', 2026, 14, 'A', None),
     ]
 
 
@@ -4102,7 +4158,10 @@ def test_fee_balances_report_rejects_class_outside_tenant(client, db_session, mo
     response = client.get('/admin/fees/reports/balances?class_id=999')
 
     assert response.status_code == 400
-    assert FeesServiceStub.last_instance.calls == [('get_distinct_stream_codes',)]
+    assert FeesServiceStub.last_instance.calls == [
+        ('get_distinct_stream_codes',),
+        ('get_sponsors', False),
+    ]
 
 
 def test_fee_ledger_summary_report_rejects_term_without_academic_year(client, db_session, monkeypatch):
@@ -4203,6 +4262,160 @@ def test_receipt_lifecycle_report_exposes_transfer_students_from_immutable_snaps
 
     assert response.status_code == 200
     assert captured_context["records"][0]["transfer"] == {"from_admno": 101, "to_admno": 202}
+
+
+def test_sponsor_management_filters_and_renders_student_allocation_controls(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(fees_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(fees_routes, "FeesService", FeesServiceStub)
+    monkeypatch.setattr(fees_routes, "ClassManagementService", ClassServiceStub)
+    monkeypatch.setattr(FeesServiceStub, "sponsor_rows", [
+        {"id": 7, "name": "Sponsor A", "is_active": True},
+    ])
+    monkeypatch.setattr(FeesServiceStub, "sponsor_student_rows", [{
+        "AdmNo": "A-1", "FName": "Ada", "SName": "Student", "category": "Day",
+        "sponsor_id": 7, "sponsor_name": "Sponsor A", "class_id": 14,
+        "class_name": "Grade 7 A", "stream_code": "A",
+    }])
+
+    response = client.get(
+        "/admin/fees/sponsors?sponsor_id=7&class_id=14&stream=a&search=Ada"
+    )
+
+    assert response.status_code == 200
+    assert b"Sponsor Management" in response.data
+    assert b"Assign / reassign to Sponsor A" in response.data
+    assert b"Grade 7 A" in response.data
+    assert FeesServiceStub.last_instance.calls[2] == (
+        "get_sponsor_student_directory", 7, 14, "A", "Ada", False, 500,
+    )
+
+
+def test_sponsor_management_posts_bulk_reassignment_and_removal(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(fees_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(fees_routes, "FeesService", FeesServiceStub)
+    monkeypatch.setattr(fees_routes, "ClassManagementService", ClassServiceStub)
+
+    response = client.post(
+        "/admin/fees/sponsors",
+        data={
+            "action": "bulk_assign",
+            "admnos": ["A-1", "A-2"],
+            "sponsor_id": "remove",
+            "sponsor_id_filter": "unassigned",
+            "class_id": "14",
+            "stream": "A",
+            "search": "Ada",
+        },
+    )
+
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith(
+        "/admin/fees/sponsors?sponsor_id=unassigned&class_id=14&stream=A&search=Ada"
+    )
+    assert FeesServiceStub.last_instance.calls == [
+        ("assign_students_sponsor", ["A-1", "A-2"], None),
+    ]
+
+
+def test_sponsor_management_can_apply_to_all_students_matching_class_and_stream(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(fees_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(fees_routes, "FeesService", FeesServiceStub)
+    monkeypatch.setattr(fees_routes, "ClassManagementService", ClassServiceStub)
+    monkeypatch.setattr(FeesServiceStub, "sponsor_student_rows", [
+        {"AdmNo": "A-1"}, {"AdmNo": "A-2"},
+    ])
+
+    response = client.post(
+        "/admin/fees/sponsors",
+        data={
+            "action": "bulk_assign",
+            "apply_scope": "all_matching",
+            "sponsor_id": "7",
+            "class_id": "14",
+            "stream": "A",
+        },
+    )
+
+    assert response.status_code == 302
+    assert FeesServiceStub.last_instance.calls == [
+        ("get_sponsor_student_directory", None, 14, "A", "", False, None),
+        ("assign_students_sponsor", ["A-1", "A-2"], 7),
+    ]
+
+
+def test_sponsor_management_requires_filters_for_apply_to_all(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(fees_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(fees_routes, "FeesService", FeesServiceStub)
+    monkeypatch.setattr(fees_routes, "ClassManagementService", ClassServiceStub)
+
+    response = client.post(
+        "/admin/fees/sponsors",
+        data={
+            "action": "bulk_assign",
+            "apply_scope": "all_matching",
+            "sponsor_id": "7",
+        },
+    )
+
+    assert response.status_code == 302
+    assert FeesServiceStub.last_instance.calls == []
+
+
+def test_sponsor_invoice_register_filters_by_sponsor_and_term(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(fees_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(fees_routes, "FeesService", FeesServiceStub)
+    monkeypatch.setattr(fees_routes, "ClassManagementService", ClassServiceStub)
+    monkeypatch.setattr(FeesServiceStub, "sponsor_rows", [
+        {"id": 7, "name": "Sponsor A", "is_active": True},
+    ])
+
+    response = client.get(
+        "/admin/fees/sponsors/invoices?sponsor_id=7&year_id=2026&term_id=3"
+    )
+
+    assert response.status_code == 200
+    assert b"Term billing is the source of charges" in response.data
+    assert FeesServiceStub.last_instance.calls[-1] == (
+        "get_sponsor_invoices", 7, 2026, 3,
+    )
+
+
+def test_sponsored_student_report_exports_filtered_roster(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(fees_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(fees_routes, "FeesService", FeesServiceStub)
+    monkeypatch.setattr(fees_routes, "ClassManagementService", ClassServiceStub)
+    monkeypatch.setattr(FeesServiceStub, "sponsor_rows", [
+        {"id": 7, "name": "Sponsor A", "is_active": True},
+    ])
+    monkeypatch.setattr(FeesServiceStub, "sponsor_student_rows", [{
+        "AdmNo": "A-1", "FName": "Ada", "SName": "Student", "category": "Day",
+        "sponsor_id": 7, "sponsor_name": "Sponsor A", "class_id": 14,
+        "class_name": "Grade 7 A", "stream_code": "A",
+    }])
+
+    response = client.get(
+        "/admin/fees/reports/sponsored-students?sponsor_id=7&class_id=14&stream=a&search=Ada&export=csv"
+    )
+
+    assert response.status_code == 200
+    assert response.headers["Content-Type"].startswith("text/csv")
+    assert b"Sponsor A" in response.data
+    assert b"A-1,Ada,Student,Grade 7 A,A,Sponsor A,Day" in response.data
+    assert FeesServiceStub.last_instance.calls[-1] == (
+        "get_sponsor_student_directory", 7, 14, "A", "Ada", False, None,
+    )
 
 
 def test_reallocation_report_passes_period_filters_to_service(client, db_session, monkeypatch):

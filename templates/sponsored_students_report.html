@@ -1,0 +1,62 @@
+{% extends 'base_report.html' %}
+
+{% block report_title %}Sponsored Student Roster{% endblock %}
+
+{% block content %}
+<div class="mb-6 flex items-center justify-between no-print">
+    <a href="{{ url_for('fees.manage_sponsors', sponsor_id=filters.sponsor_filter or none, class_id=filters.class_id, stream=filters.stream, search=filters.search) }}" class="font-bold text-indigo-700 hover:underline">Back to Sponsor Management</a>
+    <button onclick="window.print()" class="rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-700">Print report</button>
+</div>
+
+<section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm print:border-0 print:shadow-none">
+    <div class="mb-6 border-b border-slate-200 pb-4">
+        <p class="text-xs font-black uppercase tracking-widest text-indigo-600">School EPR · Fees</p>
+        <h1 class="mt-1 text-2xl font-black text-slate-900">Sponsored Student Roster</h1>
+        <p class="mt-2 text-sm text-slate-600">
+            Sponsor: {{ filters.selected_sponsor_name or 'All sponsors' }}
+            · Class: {{ filters.selected_class_name or 'All classes' }}
+            · Stream: {{ filters.stream or 'All streams' }}
+            {% if filters.search %} · Search: {{ filters.search }}{% endif %}
+        </p>
+        <p class="mt-1 text-xs text-slate-500">Generated {{ generated_at.strftime('%Y-%m-%d %H:%M') }} · {{ students|length }} student(s)</p>
+    </div>
+
+    <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-slate-200 text-sm">
+            <thead class="bg-slate-50 text-left text-[10px] font-black uppercase tracking-wider text-slate-500">
+                <tr>
+                    <th class="px-4 py-3">#</th>
+                    <th class="px-4 py-3">Admission no.</th>
+                    <th class="px-4 py-3">Student</th>
+                    <th class="px-4 py-3">Class</th>
+                    <th class="px-4 py-3">Stream</th>
+                    <th class="px-4 py-3">Category</th>
+                    <th class="px-4 py-3">Sponsor</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+                {% for student in students %}
+                <tr>
+                    <td class="px-4 py-3 text-slate-500">{{ loop.index }}</td>
+                    <td class="px-4 py-3 font-mono font-bold text-slate-900">{{ student.AdmNo }}</td>
+                    <td class="px-4 py-3">{{ student.FName }} {{ student.SName }}</td>
+                    <td class="px-4 py-3">{{ student.class_name or 'No current class' }}</td>
+                    <td class="px-4 py-3">{{ student.stream_code or '-' }}</td>
+                    <td class="px-4 py-3">{{ student.category or '-' }}</td>
+                    <td class="px-4 py-3">{{ student.sponsor_name or 'Unassigned' }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="px-4 py-10 text-center text-slate-500">No students match these filters.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<style>
+@media print {
+    .no-print { display: none !important; }
+    body { background: white; }
+}
+</style>
+{% endblock %}

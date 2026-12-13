@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 import pymysql
 from blueprints.fees.services import FeesService, FeesError
@@ -227,3 +229,31 @@ def test_get_missing_fee_structures_fallback_without_status_column():
     executed = connection.cursor_obj.executed
     # Verify fallback query doesn't filter on status = 'ACTIVE'
     assert "status = 'active'" not in executed[1][0].lower()
+
+
+def test_create_yearly_fee_structure_saves_term_amounts(monkeypatch):
+    connection = RecordingConnection(responses=[('one', None)])
+    connection.cursor_obj.lastrowid = 42
+    service = FeesService(connection, school_id=10)
+    monkeypatch.setattr(
+        service,
+        'get_terms_for_academic_year',
+        lambda _year_id: [{'id': 12, 'term_number': 1}],
+    )
+
+    service.create_yearly_fee_structure(
+        year_id=2026,
+        class_id=None,
+        group_code='Grade 1-3',
+        category='Day',
+        term_amounts={7: {'t1': '1250.00', 't2': '0', 't3': '0'}},
+        user_id=3,
+    )
+
+    queries = connection.cursor_obj.executed
+    assert 'select id, is_locked from fee_structures' in queries[0][0].lower()
+    assert 'insert into fee_structures' in queries[1][0].lower()
+    assert 'insert into fee_structure_items' in queries[2][0].lower()
+    assert queries[2][1] == (42, 7, Decimal('1250.00'), 10)
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0

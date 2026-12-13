@@ -651,6 +651,36 @@ def test_fee_votehead_group_columns_repair_follows_current_migration_chain():
     assert 'ADD COLUMN IF NOT EXISTS `applicable_student_group_id` INT NULL DEFAULT NULL' in sql
 
 
+def test_finance_payment_vouchers_migration_follows_fee_votehead_repair():
+    migration_files = migrate_db._get_migration_files()
+    migration = 'migrations/076_create_finance_payment_vouchers.sql'
+
+    assert migration in migration_files
+    assert migration_files.index(
+        'migrations/075_repair_fee_votehead_group_columns.sql'
+    ) < migration_files.index(migration)
+
+    with open(migration, encoding='utf-8') as migration_file:
+        sql = migration_file.read()
+
+    assert 'CREATE TABLE IF NOT EXISTS `finance_payment_vouchers`' in sql
+    for column in (
+        '`school_id`',
+        '`voucher_no`',
+        '`gross_amount`',
+        '`vat_amount`',
+        '`withholding_tax`',
+        '`account_id`',
+        '`supplier_id`',
+        '`po_id`',
+        '`verified_by`',
+        '`authorized_by`',
+    ):
+        assert column in sql
+    assert "'PENDING_VERIFICATION'" in sql
+    assert "'PENDING_PAYMENT'" in sql
+
+
 def test_exam_import_repair_skips_only_duplicate_create_after_original_applied():
     class ExistingExamImportBatchCursor:
         def __init__(self, *, prior_applied=True, table_exists=True):

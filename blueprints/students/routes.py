@@ -21,6 +21,14 @@ def _required_int(value, field_name):
     except (TypeError, ValueError):
         raise ValueError(f'{field_name} must be a valid integer.')
 
+def _optional_int(value, field_name):
+    if value in (None, ''):
+        return None
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        raise ValueError(f'{field_name} must be a valid integer.')
+
 def get_current_term_and_year():
     from core.helpers import get_current_term_and_year
     return get_current_term_and_year()
@@ -34,9 +42,11 @@ def admit_student():
     if request.method == 'POST':
         try:
             class_id = _required_int(request.form.get('class_id'), 'class_id')
+            student_group_id = _optional_int(request.form.get('student_group_id'), 'student_group_id')
         except ValueError as exc:
             flash(str(exc), 'error')
             class_id = None
+            student_group_id = None
         class_data = service.get_class_details(class_id) if class_id is not None else None
 
         student_data = {
@@ -50,7 +60,7 @@ def admit_student():
             'religion': request.form.get('religion', 'Christianity'),
             'category': request.form.get('category', 'Day'),
             'boarding': 'YES' if request.form.get('category') == 'Boarding' else 'NO',
-            'student_group_id': request.form.get('student_group_id'),
+            'student_group_id': student_group_id,
             'route_id': request.form.get('route_id') if request.form.get('category') == 'Transport' else None,
             'alt_contact': request.form.get('alt_contact', '').strip(),
             'stream': class_data['stream_code'] if class_data else '',

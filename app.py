@@ -171,6 +171,13 @@ def create_app(config_class=Config):
             'school_website': '',
             'school_currency': 'KES',
             'school_motto': '',
+            'bank_name': '',
+            'bank_branch': '',
+            'bank_account_name': '',
+            'bank_account_number': '',
+            'paybill_number': '',
+            'paybill_account': '',
+            'payment_instructions': '',
         }
         school_id = session.get('school_id')
         if not school_id:
@@ -179,7 +186,8 @@ def create_app(config_class=Config):
         # Cache in session to avoid DB hit on every request
         cached = session.get('_school_settings')
         if cached:
-            return {'school': type('obj', (object,), cached)()}
+            cached_settings = {**defaults, **cached}
+            return {'school': type('obj', (object,), cached_settings)()}
 
         try:
             from core.db import get_db_connection
@@ -187,7 +195,9 @@ def create_app(config_class=Config):
             conn = get_db_connection()
             with conn.cursor(pymysql.cursors.DictCursor) as cur:
                 cur.execute(
-                    "SELECT school_name, logo, address, phone, email, website, currency "
+                    "SELECT school_name, logo, address, phone, email, website, currency, "
+                    "bank_name, bank_branch, bank_account_name, bank_account_number, "
+                    "paybill_number, paybill_account, payment_instructions "
                     "FROM school_settings WHERE school_id = %s", (school_id,))
                 row = cur.fetchone()
             conn.close()
@@ -199,6 +209,13 @@ def create_app(config_class=Config):
                 defaults['school_email'] = row['email'] or ''
                 defaults['school_website'] = row['website'] or ''
                 defaults['school_currency'] = row['currency'] or 'KES'
+                defaults['bank_name'] = row['bank_name'] or ''
+                defaults['bank_branch'] = row['bank_branch'] or ''
+                defaults['bank_account_name'] = row['bank_account_name'] or ''
+                defaults['bank_account_number'] = row['bank_account_number'] or ''
+                defaults['paybill_number'] = row['paybill_number'] or ''
+                defaults['paybill_account'] = row['paybill_account'] or ''
+                defaults['payment_instructions'] = row['payment_instructions'] or ''
             session['_school_settings'] = defaults
         except Exception:
             pass

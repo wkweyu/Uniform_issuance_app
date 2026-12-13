@@ -138,6 +138,17 @@ class FeesService:
         if not self.cursor.fetchone():
             raise FeesError("Student group not found for the active school.")
 
+    def _assert_sponsor_belongs_to_school(self, sponsor_id: Optional[int], active_only: bool = True) -> None:
+        if sponsor_id is None:
+            return
+        query = "SELECT id FROM fee_sponsors WHERE id = %s AND school_id = %s"
+        if active_only:
+            query += " AND is_active = TRUE"
+        query += " LIMIT 1"
+        self.cursor.execute(query, (sponsor_id, self.school_id))
+        if not self.cursor.fetchone():
+            raise FeesError("Sponsor not found or inactive for the active school.")
+
     def _assert_voteheads_belong_to_school(self, votehead_ids: List[int]) -> None:
         if not votehead_ids:
             return
@@ -278,10 +289,25 @@ class FeesService:
         return self.cursor.fetchall()
 
     def get_terms_for_academic_year(self, year_id: int) -> List[Dict]:
-        self.cursor.execute(
-            "SELECT id, term_number FROM uniform_term_dates WHERE academic_year_id = %s AND school_id = %s ORDER BY term_number",
-            (year_id, self.school_id),
-        )
+        if self._table_has_column('uniform_term_dates', 'academic_year_id'):
+            self.cursor.execute(
+                "SELECT id, term_number FROM uniform_term_dates WHERE academic_year_id = %s AND school_id = %s ORDER BY term_number",
+                (year_id, self.school_id),
+            )
+        elif self._table_has_column('uniform_term_dates', 'year'):
+            self.cursor.execute("""
+                SELECT terms.id, terms.term_number
+                FROM uniform_term_dates terms
+                JOIN academic_years years
+                  ON CAST(terms.year AS CHAR) = CAST(years.year AS CHAR)
+                 AND terms.school_id = years.school_id
+                WHERE years.id = %s AND terms.school_id = %s
+                ORDER BY terms.term_number
+            """, (year_id, self.school_id))
+        else:
+            raise FeesError(
+                "Unable to load terms: uniform_term_dates has neither academic_year_id nor year."
+            )
         return self.cursor.fetchall()
 
     def get_recent_waivers(self, limit: int = 50) -> List[Dict]:
@@ -300,14 +326,20 @@ class FeesService:
         )
         return self.cursor.fetchall()
 
-    def get_structure_card_items(self, year_id: int, category: str, class_id: Optional[int] = None, group_code: Optional[str] = None) -> List[Dict]:
+    def get_structure_card_items(
+        self, year_id: int, category: str, class_id: Optional[int] = None,
+        group_code: Optional[str] = None, sponsor_id: Optional[int] = None,
+    ) -> List[Dict]:
         query = """
-            SELECT fsi.votehead_id, fsi.amount, fs.term_id, fs.is_locked
+            SELECT fsi.votehead_id, fsi.amount, fs.term_id, fs.is_locked,
+                   fs.sponsor_id, sponsors.name AS sponsor_name
             FROM fee_structure_items fsi
             JOIN fee_structures fs ON fsi.fee_structure_id = fs.id AND fsi.school_id = fs.school_id
+            LEFT JOIN fee_sponsors sponsors ON fs.sponsor_id = sponsors.id AND fs.school_id = sponsors.school_id
             WHERE fs.academic_year_id = %s AND fs.student_category = %s AND fs.school_id = %s
+              AND fs.sponsor_id <=> %s
         """
-        params: List = [year_id, category, self.school_id]
+        params: List = [year_id, category, self.school_id, sponsor_id]
         if class_id:
             query += " AND fs.class_id = %s"
             params.append(class_id)
@@ -320,10 +352,12 @@ class FeesService:
     def get_structure_overview_rows(self, year_id: int) -> List[Dict]:
         self.cursor.execute(
             """
-            SELECT fs.class_group_code, fs.class_id, fs.student_category, fs.term_id, fs.total_amount,
+            SELECT fs.class_group_code, fs.class_id, fs.student_category, fs.term_id,
+                   fs.total_amount, fs.sponsor_id, sponsors.name AS sponsor_name,
                    c.display_name as specific_class_name
             FROM fee_structures fs
             LEFT JOIN classes c ON fs.class_id = c.classID AND fs.school_id = c.school_id
+            LEFT JOIN fee_sponsors sponsors ON fs.sponsor_id = sponsors.id AND fs.school_id = sponsors.school_id
             WHERE fs.academic_year_id = %s AND fs.school_id = %s
             """,
             (year_id, self.school_id),
@@ -341,7 +375,15 @@ class FeesService:
 
     def get_voteheads(self, active_only: bool = True, group_id: Optional[int] = None) -> List[Dict]:
         """Fetch all fee voteheads with optional group filter."""
-        query = "SELECT v.*, g.name as group_name FROM fee_voteheads v LEFT JOIN student_groups g ON v.applicable_student_group_id = g.id AND v.school_id = g.school_id"
+        query = """
+            SELECT v.*, g.name AS group_name,
+                   a.code AS finance_account_code, a.name AS finance_account_name
+            FROM fee_voteheads v
+            LEFT JOIN student_groups g
+              ON v.applicable_student_group_id = g.id AND v.school_id = g.school_id
+            LEFT JOIN finance_accounts a
+              ON v.finance_account_id = a.id AND v.school_id = a.school_id
+        """
         conditions = ["v.school_id = %s"]
         params = [self.school_id]
         if active_only:
@@ -356,6 +398,366 @@ class FeesService:
         
         self.cursor.execute(query, tuple(params))
         return self.cursor.fetchall()
+
+    def get_fee_account_options(self) -> List[Dict]:
+        """Return active leaf income accounts for votehead reporting mappings."""
+        self.cursor.execute("""
+            SELECT account.id, account.code, account.name
+            FROM finance_accounts account
+            WHERE account.school_id = %s
+              AND account.type = 'INCOME'
+              AND account.is_active = TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM finance_accounts child
+                  WHERE child.parent_id = account.id
+                    AND child.school_id = account.school_id
+              )
+            ORDER BY account.code
+        """, (self.school_id,))
+        return self.cursor.fetchall()
+
+    def _assert_income_leaf_account(self, account_id: Optional[int]) -> None:
+        if account_id is None:
+            return
+        self.cursor.execute("""
+            SELECT account.id
+            FROM finance_accounts account
+            WHERE account.id = %s
+              AND account.school_id = %s
+              AND account.type = 'INCOME'
+              AND account.is_active = TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM finance_accounts child
+                  WHERE child.parent_id = account.id
+                    AND child.school_id = account.school_id
+              )
+            LIMIT 1
+        """, (account_id, self.school_id))
+        if not self.cursor.fetchone():
+            raise FeesError("Select an active leaf income account belonging to the active school.")
+
+    def get_sponsors(self, active_only: bool = True) -> List[Dict]:
+        query = "SELECT id, name, contact_person, email, phone, is_active FROM fee_sponsors WHERE school_id = %s"
+        params = [self.school_id]
+        if active_only:
+            query += " AND is_active = TRUE"
+        query += " ORDER BY name"
+        self.cursor.execute(query, tuple(params))
+        return self.cursor.fetchall()
+
+    def create_sponsor(
+        self, name: str, contact_person: Optional[str] = None,
+        email: Optional[str] = None, phone: Optional[str] = None,
+        user_id: Optional[int] = None,
+    ) -> int:
+        name = (name or '').strip()
+        if not name or len(name) > 150:
+            raise FeesError("Sponsor name is required and must be at most 150 characters.")
+        contact_person = (contact_person or '').strip() or None
+        email = (email or '').strip() or None
+        phone = (phone or '').strip() or None
+        try:
+            self.cursor.execute("""
+                INSERT INTO fee_sponsors
+                    (school_id, name, contact_person, email, phone, created_by)
+                VALUES (%s, %s, %s, %s, %s, %s)
+            """, (self.school_id, name, contact_person, email, phone, user_id))
+            self.connection.commit()
+            return self.cursor.lastrowid
+        except pymysql.IntegrityError:
+            self.connection.rollback()
+            raise FeesError(f"A sponsor named '{name}' already exists.")
+        except Exception as exc:
+            self.connection.rollback()
+            raise FeesError(f"Failed to create sponsor: {str(exc)}")
+
+    def assign_students_sponsor(self, admnos: List[str], sponsor_id: Optional[int]) -> Dict:
+        normalized_admnos = list(dict.fromkeys(
+            str(admno or '').strip() for admno in admnos if str(admno or '').strip()
+        ))
+        if not normalized_admnos:
+            raise FeesError("Select at least one student.")
+        if sponsor_id is not None:
+            sponsor_id = self._required_int(sponsor_id, 'sponsor_id')
+            self._assert_sponsor_belongs_to_school(sponsor_id)
+
+        placeholders = ', '.join(['%s'] * len(normalized_admnos))
+        try:
+            self.connection.begin()
+            self.cursor.execute(f"""
+                SELECT AdmNo, sponsor_id
+                FROM studentinfo
+                WHERE school_id = %s AND AdmNo IN ({placeholders})
+                FOR UPDATE
+            """, (self.school_id, *normalized_admnos))
+            students = self.cursor.fetchall()
+            students_by_admno = {str(student['AdmNo']): student for student in students}
+            missing = [admno for admno in normalized_admnos if admno not in students_by_admno]
+            if missing:
+                raise FeesError(
+                    "One or more selected students do not belong to the active school: "
+                    + ', '.join(missing[:10])
+                )
+
+            changed_admnos = [
+                admno for admno in normalized_admnos
+                if students_by_admno[admno].get('sponsor_id') != sponsor_id
+            ]
+            unchanged_admnos = [
+                admno for admno in normalized_admnos
+                if students_by_admno[admno].get('sponsor_id') == sponsor_id
+            ]
+            if not changed_admnos:
+                self.connection.commit()
+                return {'updated': [], 'unchanged': unchanged_admnos, 'skipped': []}
+
+            changed_placeholders = ', '.join(['%s'] * len(changed_admnos))
+            self.cursor.execute(f"""
+                SELECT admno, balance_after
+                FROM fee_ledger
+                WHERE school_id = %s AND admno IN ({changed_placeholders})
+                ORDER BY id
+                FOR UPDATE
+            """, (self.school_id, *changed_admnos))
+            latest_balances = {}
+            for balance_row in self.cursor.fetchall():
+                latest_balances[str(balance_row['admno'])] = Decimal(
+                    str(balance_row['balance_after'] or 0)
+                )
+
+            skipped = [
+                {'admno': admno, 'balance': latest_balances[admno]}
+                for admno in changed_admnos
+                if latest_balances.get(admno, Decimal('0.00')) != Decimal('0.00')
+            ]
+            skipped_admnos = {row['admno'] for row in skipped}
+            updated_admnos = [
+                admno for admno in changed_admnos if admno not in skipped_admnos
+            ]
+            if updated_admnos:
+                update_placeholders = ', '.join(['%s'] * len(updated_admnos))
+                self.cursor.execute(f"""
+                    UPDATE studentinfo
+                    SET sponsor_id = %s
+                    WHERE school_id = %s AND AdmNo IN ({update_placeholders})
+                """, (sponsor_id, self.school_id, *updated_admnos))
+                self.connection.commit()
+            else:
+                self.connection.rollback()
+            return {
+                'updated': updated_admnos,
+                'unchanged': unchanged_admnos,
+                'skipped': skipped,
+            }
+        except FeesError:
+            self.connection.rollback()
+            raise
+        except Exception as exc:
+            self.connection.rollback()
+            raise FeesError(f"Unable to update sponsor assignments: {str(exc)}")
+
+    def assign_student_sponsor(self, admno: str, sponsor_id: Optional[int]) -> None:
+        result = self.assign_students_sponsor([admno], sponsor_id)
+        if result['skipped']:
+            raise FeesError(
+                "A student's sponsor can only be changed when the student's fee balance is zero."
+            )
+
+    def get_sponsored_students(self) -> List[Dict]:
+        self.cursor.execute("""
+            SELECT si.AdmNo, si.FName, si.SName, sponsors.id AS sponsor_id, sponsors.name AS sponsor_name
+            FROM studentinfo si
+            JOIN fee_sponsors sponsors
+              ON si.sponsor_id = sponsors.id AND si.school_id = sponsors.school_id
+            WHERE si.school_id = %s
+            ORDER BY sponsors.name, si.AdmNo
+        """, (self.school_id,))
+        return self.cursor.fetchall()
+
+    def get_sponsor_student_directory(
+        self, sponsor_id: Optional[int] = None, class_id: Optional[int] = None,
+        stream: Optional[str] = None, search: Optional[str] = None,
+        unassigned_only: bool = False, limit: Optional[int] = 500,
+    ) -> List[Dict]:
+        allocation_query = """
+            SELECT ca.student_id, ca.class_id, ca.school_id
+            FROM class_allocation ca
+            WHERE ca.school_id = %s AND ca.is_current = TRUE
+            UNION ALL
+            SELECT legacy.AdmNo AS student_id, legacy.classID AS class_id, legacy.school_id
+            FROM classallocation legacy
+            JOIN academic_years years
+              ON years.year = legacy.thisYear AND years.school_id = legacy.school_id
+             AND years.is_current = TRUE
+            WHERE legacy.school_id = %s
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM class_allocation current_allocation
+                  WHERE current_allocation.student_id = legacy.AdmNo
+                    AND current_allocation.school_id = legacy.school_id
+                    AND current_allocation.is_current = TRUE
+              )
+        """
+        query = f"""
+            SELECT si.AdmNo, si.FName, si.SName, si.category,
+                   si.sponsor_id, sponsors.name AS sponsor_name,
+                   allocation.class_id, classes.display_name AS class_name,
+                   classes.stream_code
+            FROM studentinfo si
+            LEFT JOIN ({allocation_query}) allocation
+              ON allocation.student_id = si.AdmNo AND allocation.school_id = si.school_id
+            LEFT JOIN classes
+              ON classes.classID = allocation.class_id AND classes.school_id = allocation.school_id
+            LEFT JOIN fee_sponsors sponsors
+              ON sponsors.id = si.sponsor_id AND sponsors.school_id = si.school_id
+            WHERE si.school_id = %s
+        """
+        params = [self.school_id, self.school_id, self.school_id]
+        if unassigned_only:
+            query += " AND si.sponsor_id IS NULL"
+        elif sponsor_id is not None:
+            query += " AND si.sponsor_id = %s"
+            params.append(sponsor_id)
+        if class_id is not None:
+            query += " AND allocation.class_id = %s"
+            params.append(class_id)
+        if stream:
+            query += " AND classes.stream_code = %s"
+            params.append(stream)
+        if search:
+            search_term = f"%{search.strip()}%"
+            query += " AND (si.AdmNo LIKE %s OR si.FName LIKE %s OR si.SName LIKE %s)"
+            params.extend([search_term, search_term, search_term])
+        query += " ORDER BY sponsors.name, classes.display_name, si.AdmNo"
+        if limit is not None:
+            query += " LIMIT %s"
+            params.append(limit)
+        self.cursor.execute(query, tuple(params))
+        return self.cursor.fetchall()
+
+    def get_sponsor_invoices(
+        self, sponsor_id: Optional[int] = None, year_id: Optional[int] = None,
+        term_id: Optional[int] = None,
+    ) -> List[Dict]:
+        query = """
+            SELECT invoices.*, sponsors.name AS sponsor_name, years.year AS academic_year,
+                   terms.term_number
+            FROM fee_sponsor_invoices invoices
+            JOIN fee_sponsors sponsors
+              ON invoices.sponsor_id = sponsors.id AND invoices.school_id = sponsors.school_id
+            JOIN academic_years years
+              ON invoices.academic_year_id = years.id AND invoices.school_id = years.school_id
+            JOIN uniform_term_dates terms
+              ON invoices.term_id = terms.id AND invoices.school_id = terms.school_id
+            WHERE invoices.school_id = %s
+        """
+        params = [self.school_id]
+        if sponsor_id is not None:
+            query += " AND invoices.sponsor_id = %s"
+            params.append(sponsor_id)
+        if year_id is not None:
+            query += " AND invoices.academic_year_id = %s"
+            params.append(year_id)
+        if term_id is not None:
+            query += " AND invoices.term_id = %s"
+            params.append(term_id)
+        query += " ORDER BY invoices.id DESC"
+        self.cursor.execute(query, tuple(params))
+        return self.cursor.fetchall()
+
+    def create_sponsor_invoice(self, sponsor_id: int, year_id: int, term_id: int, user_id: int) -> int:
+        self._assert_sponsor_belongs_to_school(sponsor_id)
+        self._assert_academic_year_belongs_to_school(year_id)
+        self._assert_term_belongs_to_school(term_id, year_id)
+        try:
+            self.connection.begin()
+            self.cursor.execute("""
+                SELECT ledger.id AS fee_ledger_id, ledger.admno AS student_id, ledger.amount
+                FROM fee_ledger ledger
+                WHERE ledger.school_id = %s AND ledger.sponsor_id = %s
+                  AND ledger.academic_year_id = %s AND ledger.term_id = %s
+                  AND ledger.type = 'CHARGE'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM fee_sponsor_invoice_items items
+                      WHERE items.school_id = ledger.school_id
+                        AND items.fee_ledger_id = ledger.id
+                  )
+                ORDER BY ledger.admno, ledger.id
+                FOR UPDATE
+            """, (self.school_id, sponsor_id, year_id, term_id))
+            charge_rows = self.cursor.fetchall()
+            if not charge_rows:
+                raise FeesError("No unbilled sponsor charges exist for the selected year and term.")
+
+            total_amount = sum(Decimal(str(row['amount'])) for row in charge_rows)
+            self.cursor.execute("""
+                INSERT INTO fee_sponsor_invoices
+                    (school_id, sponsor_id, academic_year_id, term_id, invoice_no,
+                     total_amount, issued_on, created_by)
+                VALUES (%s, %s, %s, %s, NULL, %s, CURDATE(), %s)
+            """, (self.school_id, sponsor_id, year_id, term_id, total_amount, user_id))
+            invoice_id = self.cursor.lastrowid
+            invoice_no = f"SP-{self.school_id}-{invoice_id:06d}"
+            self.cursor.execute("""
+                UPDATE fee_sponsor_invoices
+                SET invoice_no = %s
+                WHERE id = %s AND school_id = %s
+            """, (invoice_no, invoice_id, self.school_id))
+            for row in charge_rows:
+                self.cursor.execute("""
+                    INSERT INTO fee_sponsor_invoice_items
+                        (school_id, invoice_id, fee_ledger_id, student_id, amount)
+                    VALUES (%s, %s, %s, %s, %s)
+                """, (
+                    self.school_id, invoice_id, row['fee_ledger_id'],
+                    row['student_id'], row['amount'],
+                ))
+            self.connection.commit()
+            return invoice_id
+        except FeesError:
+            self.connection.rollback()
+            raise
+        except pymysql.IntegrityError as exc:
+            self.connection.rollback()
+            raise FeesError(f"Unable to consolidate sponsor charges: {str(exc)}")
+        except Exception as exc:
+            self.connection.rollback()
+            raise FeesError(f"Unable to create sponsor invoice: {str(exc)}")
+
+    def get_sponsor_invoice(self, invoice_id: int) -> Optional[Dict]:
+        self.cursor.execute("""
+            SELECT invoices.*, sponsors.name AS sponsor_name,
+                   years.year AS academic_year, terms.term_number
+            FROM fee_sponsor_invoices invoices
+            JOIN fee_sponsors sponsors
+              ON invoices.sponsor_id = sponsors.id AND invoices.school_id = sponsors.school_id
+            JOIN academic_years years
+              ON invoices.academic_year_id = years.id AND invoices.school_id = years.school_id
+            JOIN uniform_term_dates terms
+              ON invoices.term_id = terms.id AND invoices.school_id = terms.school_id
+            WHERE invoices.id = %s AND invoices.school_id = %s
+            LIMIT 1
+        """, (invoice_id, self.school_id))
+        invoice = self.cursor.fetchone()
+        if not invoice:
+            return None
+        self.cursor.execute("""
+            SELECT items.student_id, students.FName, students.SName,
+                   ledger.votehead_id, voteheads.name AS votehead_name,
+                   ledger.description, items.amount
+            FROM fee_sponsor_invoice_items items
+            JOIN studentinfo students
+              ON items.student_id = students.AdmNo AND items.school_id = students.school_id
+            JOIN fee_ledger ledger
+              ON items.fee_ledger_id = ledger.id AND items.school_id = ledger.school_id
+            LEFT JOIN fee_voteheads voteheads
+              ON ledger.votehead_id = voteheads.id AND ledger.school_id = voteheads.school_id
+            WHERE items.invoice_id = %s AND items.school_id = %s
+            ORDER BY items.student_id, items.id
+        """, (invoice_id, self.school_id))
+        invoice['items'] = self.cursor.fetchall()
+        return invoice
 
     def get_allocation_templates(self) -> List[Dict]:
         """Return reusable manual allocation templates for the active school."""
@@ -432,13 +834,19 @@ class FeesService:
 
         return {'id': template_id, 'name': template_name, 'items': normalized_items}
 
-    def create_votehead(self, name: str, priority: int = 99, group_id: Optional[int] = None, description: str = "") -> int:
+    def create_votehead(
+        self, name: str, priority: int = 99, group_id: Optional[int] = None,
+        description: str = "", finance_account_id: Optional[int] = None,
+    ) -> int:
         """Create a new fee votehead."""
         try:
             self._assert_student_group_belongs_to_school(group_id)
+            self._assert_income_leaf_account(finance_account_id)
             self.cursor.execute(
-                "INSERT INTO fee_voteheads (name, priority, applicable_student_group_id, description, school_id) VALUES (%s, %s, %s, %s, %s)",
-                (name, priority, group_id, description, self.school_id)
+                """INSERT INTO fee_voteheads
+                    (name, priority, applicable_student_group_id, description, finance_account_id, school_id)
+                    VALUES (%s, %s, %s, %s, %s, %s)""",
+                (name, priority, group_id, description, finance_account_id, self.school_id)
             )
             self.connection.commit()
             return self.cursor.lastrowid
@@ -465,12 +873,17 @@ class FeesService:
                 old['class_group_code'], 
                 old['student_category'], 
                 items, 
-                user_id
+                user_id,
+                sponsor_id=old.get('sponsor_id'),
             )
         except Exception as e:
             raise FeesError(f"Failed to copy structure: {str(e)}")
 
-    def create_fee_structure(self, year_id: int, term_id: int, class_group: str, category: str, items: List[Dict], user_id: int, class_id: Optional[int] = None) -> int:
+    def create_fee_structure(
+        self, year_id: int, term_id: int, class_group: str,
+        category: str, items: List[Dict], user_id: int,
+        class_id: Optional[int] = None, sponsor_id: Optional[int] = None,
+    ) -> int:
         """
         Create a fee structure and its associated items.
         Items should be a list of {'votehead_id': X, 'amount': Y}
@@ -479,15 +892,18 @@ class FeesService:
             self._assert_academic_year_belongs_to_school(year_id)
             self._assert_term_belongs_to_school(term_id, year_id)
             self._assert_class_belongs_to_school(class_id)
+            self._assert_sponsor_belongs_to_school(sponsor_id)
             self._assert_voteheads_belong_to_school(self._extract_votehead_ids(items))
             self.connection.begin()
             
             total_amount = sum(Decimal(str(item['amount'])) for item in items)
             
             self.cursor.execute("""
-                INSERT INTO fee_structures (academic_year_id, term_id, class_id, class_group_code, student_category, total_amount, created_by, school_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            """, (year_id, term_id, class_id, class_group, category, total_amount, user_id, self.school_id))
+                INSERT INTO fee_structures
+                    (academic_year_id, term_id, class_id, class_group_code, student_category,
+                     total_amount, created_by, sponsor_id, school_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (year_id, term_id, class_id, class_group, category, total_amount, user_id, sponsor_id, self.school_id))
             
             structure_id = self.cursor.lastrowid
             
@@ -608,11 +1024,12 @@ class FeesService:
         """Fetch structures with breakdown."""
         query = """
             SELECT fs.*, ay.year as year_name, utd.term_number, utd.start_date, utd.end_date,
-                   c.display_name as specific_class_name
+                   c.display_name as specific_class_name, sponsors.name AS sponsor_name
             FROM fee_structures fs
             JOIN academic_years ay ON fs.academic_year_id = ay.id AND fs.school_id = ay.school_id
             JOIN uniform_term_dates utd ON fs.term_id = utd.id AND fs.school_id = utd.school_id
             LEFT JOIN classes c ON fs.class_id = c.classID AND fs.school_id = c.school_id
+            LEFT JOIN fee_sponsors sponsors ON fs.sponsor_id = sponsors.id AND fs.school_id = sponsors.school_id
             WHERE fs.school_id = %s
         """
         params = [self.school_id]
@@ -1105,6 +1522,13 @@ class FeesService:
             self._assert_student_belongs_to_school(admno)
             self._assert_academic_year_belongs_to_school(year_id)
             self._assert_term_belongs_to_school(term_id, year_id)
+            self.connection.begin()
+            self.cursor.execute(
+                "SELECT sponsor_id FROM studentinfo WHERE AdmNo = %s AND school_id = %s FOR UPDATE",
+                (admno, self.school_id),
+            )
+            student_sponsor = self.cursor.fetchone()
+            sponsor_id = student_sponsor.get('sponsor_id') if student_sponsor else None
             # Get period details for description
             self.cursor.execute("SELECT year FROM academic_years WHERE id = %s AND school_id = %s", (year_id, self.school_id))
             y_name = self.cursor.fetchone()['year']
@@ -1113,6 +1537,8 @@ class FeesService:
 
             # Check if using structure or custom items
             if custom_items:
+                if sponsor_id is not None and not self.get_student_fee_structure(admno, term_id):
+                    raise FeesError("A matching sponsor-specific fee structure is required before invoicing this student.")
                 self._assert_voteheads_belong_to_school(self._extract_votehead_ids(custom_items))
                 items = custom_items
                 # Reference for custom items identifies the specific votehead if possible
@@ -1120,6 +1546,13 @@ class FeesService:
                 invoice_ref = f"INV-SPEC-{admno}-{v_id}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
             else:
                 self._assert_structure_belongs_to_school(structure_id)
+                self.cursor.execute(
+                    "SELECT sponsor_id FROM fee_structures WHERE id = %s AND school_id = %s",
+                    (structure_id, self.school_id),
+                )
+                structure = self.cursor.fetchone()
+                if not structure or structure.get('sponsor_id') != sponsor_id:
+                    raise FeesError("The fee structure does not match the student's sponsor assignment.")
                 # Check if already invoiced for this term via standard structure
                 self.cursor.execute("""
                     SELECT id FROM fee_ledger 
@@ -1142,8 +1575,6 @@ class FeesService:
             if not items:
                 raise FeesError("No items found to invoice.")
 
-            self.connection.begin()
-            
             transaction_ids = []
             current_balance = self.get_student_balance(admno)
             
@@ -1166,9 +1597,14 @@ class FeesService:
                     desc = f"Term {t_num} Fees - {y_name}"
 
                 self.cursor.execute("""
-                    INSERT INTO fee_ledger (admno, academic_year_id, term_id, type, votehead_id, amount, balance_after, description, reference_no, transaction_date, created_by, school_id)
-                    VALUES (%s, %s, %s, 'CHARGE', %s, %s, %s, %s, %s, CURDATE(), %s, %s)
-                """, (admno, year_id, term_id, item['votehead_id'], amount, current_balance, desc, invoice_ref, user_id, self.school_id))
+                    INSERT INTO fee_ledger
+                        (admno, academic_year_id, term_id, type, votehead_id, amount, balance_after, description,
+                         reference_no, transaction_date, created_by, sponsor_id, school_id)
+                    VALUES (%s, %s, %s, 'CHARGE', %s, %s, %s, %s, %s, CURDATE(), %s, %s, %s)
+                """, (
+                    admno, year_id, term_id, item['votehead_id'], amount, current_balance,
+                    desc, invoice_ref, user_id, sponsor_id, self.school_id,
+                ))
                 transaction_ids.append(self.cursor.lastrowid)
 
             self.connection.commit()
@@ -1177,87 +1613,128 @@ class FeesService:
             self.connection.rollback()
             raise FeesError(f"Invoicing failed: {str(e)}")
 
-    def bulk_invoice_classes(self, class_ids: List[int], year_id: int, term_id: int, user_id: int, specific_votehead_id: int = None, specific_amount: Decimal = None) -> int:
-        """Invoice all students in selected classes based on their category."""
+    def bulk_invoice_classes(
+        self, class_ids: List[int], year_id: int, term_id: int, user_id: int,
+        specific_votehead_id: int = None, specific_amount: Decimal = None,
+        sponsor_id: Optional[int] = None, category: Optional[str] = None,
+        stream_code: Optional[str] = None,
+    ) -> int:
+        """Invoice selected students using their matching sponsor and category structure."""
+        if not class_ids:
+            raise FeesError("Select at least one class to invoice.")
+
+        self._assert_classes_belong_to_school(class_ids)
+        self._assert_sponsor_belongs_to_school(sponsor_id)
+
         invoiced_count = 0
-        
+
+        student_filters = []
+        filter_params = []
+        if sponsor_id is not None:
+            student_filters.append("si.sponsor_id = %s")
+            filter_params.append(sponsor_id)
+        if category:
+            student_filters.append("""
+                (
+                    sg.name COLLATE utf8mb4_unicode_ci =
+                        CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                    OR si.category COLLATE utf8mb4_unicode_ci =
+                        CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                )
+            """)
+            filter_params.extend((category, category))
+        if stream_code:
+            student_filters.append("""
+                c.stream_code COLLATE utf8mb4_unicode_ci =
+                    CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+            """)
+            filter_params.append(stream_code)
+        student_filter_sql = ''.join(f" AND {condition}" for condition in student_filters)
+
         # Get all students in these classes (check both new and legacy allocation tables)
         placeholders = ', '.join(['%s'] * len(class_ids))
         query = f"""
-            SELECT ca.student_id, si.category, c.class_group_code, ca.class_id
+            SELECT ca.student_id, si.category, si.sponsor_id, sg.name AS student_group_name,
+                   c.class_group_code, ca.class_id, c.stream_code
             FROM class_allocation ca
             JOIN studentinfo si ON ca.student_id = si.AdmNo AND ca.school_id = si.school_id
+            LEFT JOIN student_groups sg ON si.student_group_id = sg.id AND si.school_id = sg.school_id
             JOIN classes c ON ca.class_id = c.classID AND ca.school_id = c.school_id
             WHERE ca.class_id IN ({placeholders}) AND ca.is_current = TRUE AND ca.school_id = %s
+            {student_filter_sql}
             
             UNION
             
-            SELECT lca.AdmNo as student_id, si.category, c.class_group_code, lca.classID as class_id
+            SELECT lca.AdmNo as student_id, si.category, si.sponsor_id, sg.name AS student_group_name,
+                   c.class_group_code, lca.classID as class_id, c.stream_code
             FROM classallocation lca
             JOIN studentinfo si ON lca.AdmNo = si.AdmNo AND lca.school_id = si.school_id
+            LEFT JOIN student_groups sg ON si.student_group_id = sg.id AND si.school_id = sg.school_id
             JOIN classes c ON lca.classID = c.classID AND lca.school_id = c.school_id
             JOIN academic_years ay ON ay.year = lca.thisYear AND lca.school_id = ay.school_id
             WHERE lca.classID IN ({placeholders}) AND ay.id = %s AND lca.school_id = %s
             AND lca.AdmNo NOT IN (SELECT student_id FROM class_allocation WHERE is_current = TRUE AND school_id = %s)
+            {student_filter_sql}
         """
-        params = list(class_ids) + [self.school_id] + list(class_ids) + [year_id, self.school_id, self.school_id]
+        params = (
+            list(class_ids) + [self.school_id] + filter_params
+            + list(class_ids) + [year_id, self.school_id, self.school_id] + filter_params
+        )
         self.cursor.execute(query, params)
         students = self.cursor.fetchall()
         
-        # Cache structures to avoid repeat lookups
+        # Resolve all sponsor structures before writing any invoices.
         structures_cache = {}
-        
+        missing_sponsor_students = []
+        for student in students:
+            category_candidates = self._student_fee_category_candidates(student)
+            class_id = student['class_id']
+            group = student['class_group_code']
+            sponsor_id = student.get('sponsor_id')
+            cache_key = (sponsor_id, class_id, group, tuple(category_candidates))
+            if cache_key not in structures_cache:
+                structures_cache[cache_key] = self._find_matching_fee_structure_id(
+                    term_id=term_id,
+                    class_id=class_id,
+                    group_code=group,
+                    category_candidates=category_candidates,
+                    sponsor_id=sponsor_id,
+                    year_id=year_id,
+                )
+
+            if sponsor_id is not None and not structures_cache[cache_key]:
+                missing_sponsor_students.append(student['student_id'])
+
+        if missing_sponsor_students:
+            student_list = ', '.join(str(admno) for admno in missing_sponsor_students[:10])
+            extra_count = len(missing_sponsor_students) - 10
+            extra = f" and {extra_count} more" if extra_count > 0 else ""
+            raise FeesError(
+                f"Matching sponsor-specific fee structures are required for students: {student_list}{extra}."
+            )
+
         for student in students:
             if specific_votehead_id and specific_amount:
-                # Individual votehead invoicing
+                custom_items = [{'votehead_id': specific_votehead_id, 'amount': specific_amount}]
                 try:
-                    custom_items = [{'votehead_id': specific_votehead_id, 'amount': specific_amount}]
                     self.invoice_student(student['student_id'], year_id, term_id, 0, user_id, custom_items=custom_items)
                     invoiced_count += 1
                 except FeesError:
                     continue
-            else:
-                # Standard structure invoicing
-                category = student['category'] or 'Regular'
-                class_id = student['class_id']
-                group = student['class_group_code']
-                
-                cache_key = (class_id, category, group)
-                if cache_key not in structures_cache:
-                    # 1. Try class-specific structure
-                    self.cursor.execute("""
-                        SELECT id FROM fee_structures 
-                        WHERE academic_year_id = %s AND term_id = %s AND class_id = %s AND student_category = %s AND school_id = %s
-                    """, (year_id, term_id, class_id, category, self.school_id))
-                    res = self.cursor.fetchone()
+                continue
 
-                    # 2. Try class-group specific category
-                    if not res:
-                        self.cursor.execute("""
-                            SELECT id FROM fee_structures 
-                            WHERE academic_year_id = %s AND term_id = %s AND class_group_code = %s AND student_category = %s AND school_id = %s
-                            AND (class_id IS NULL OR class_id = 0)
-                        """, (year_id, term_id, group, category, self.school_id))
-                        res = self.cursor.fetchone()
-                    
-                    # 3. Try 'all' as fallback if not found
-                    if not res:
-                        self.cursor.execute("""
-                            SELECT id FROM fee_structures 
-                            WHERE academic_year_id = %s AND term_id = %s AND class_group_code = 'all' AND student_category = %s AND school_id = %s
-                            AND (class_id IS NULL OR class_id = 0)
-                        """, (year_id, term_id, category, self.school_id))
-                        res = self.cursor.fetchone()
-                    
-                    structures_cache[cache_key] = res['id'] if res else None
-                
-                structure_id = structures_cache[cache_key]
-                if structure_id:
-                    try:
-                        self.invoice_student(student['student_id'], year_id, term_id, structure_id, user_id)
-                        invoiced_count += 1
-                    except FeesError:
-                        continue # Skip already invoiced
+            category_candidates = self._student_fee_category_candidates(student)
+            cache_key = (
+                student.get('sponsor_id'), student['class_id'],
+                student['class_group_code'], tuple(category_candidates),
+            )
+            structure_id = structures_cache[cache_key]
+            if structure_id:
+                try:
+                    self.invoice_student(student['student_id'], year_id, term_id, structure_id, user_id)
+                    invoiced_count += 1
+                except FeesError:
+                    continue
                     
         return invoiced_count
 
@@ -2968,7 +3445,9 @@ class FeesService:
         """Get list of students with outstanding balances."""
         query = """
             SELECT si.AdmNo, si.FName, si.SName, c.display_name,
-                   (SELECT balance_after FROM fee_ledger WHERE admno = si.AdmNo AND school_id = %s ORDER BY id DESC LIMIT 1) as balance
+                   (SELECT balance_after FROM fee_ledger
+                    WHERE admno = si.AdmNo COLLATE utf8mb4_general_ci
+                      AND school_id = %s ORDER BY id DESC LIMIT 1) as balance
             FROM studentinfo si
             JOIN class_allocation ca ON si.AdmNo = ca.student_id AND ca.is_current = TRUE AND si.school_id = ca.school_id
             JOIN classes c ON ca.class_id = c.classID AND ca.school_id = c.school_id
@@ -3024,8 +3503,13 @@ class FeesService:
             self.connection.rollback()
             raise FeesError(f"Roll-up failed: {str(e)}")
 
-    def get_fee_balances_report(self, academic_year_id: Optional[int] = None, class_id: Optional[int] = None, stream: Optional[str] = None) -> List[Dict]:
+    def get_fee_balances_report(
+        self, academic_year_id: Optional[int] = None,
+        class_id: Optional[int] = None, stream: Optional[str] = None,
+        sponsor_id: Optional[int] = None,
+    ) -> List[Dict]:
         """Detailed report of student balances with filtering."""
+        self._assert_sponsor_belongs_to_school(sponsor_id, active_only=False)
         # Query that unions current and legacy allocations to ensure all students are captured
         allocation_query = f"""
             SELECT student_id, class_id, is_current, academic_year_id, school_id FROM class_allocation WHERE school_id = %s
@@ -3043,16 +3527,20 @@ class FeesService:
                 si.SName, 
                 c.display_name as class_name,
                 c.stream_code,
-                (SELECT balance_after FROM fee_ledger WHERE admno = si.AdmNo AND school_id = %s ORDER BY id DESC LIMIT 1) as current_balance
+                si.sponsor_id,
+                sponsors.name AS sponsor_name,
+                (SELECT balance_after FROM fee_ledger WHERE admno = si.AdmNo COLLATE utf8mb4_general_ci AND school_id = %s ORDER BY id DESC LIMIT 1) as current_balance
             FROM studentinfo si
             JOIN ({allocation_query}) ca ON si.AdmNo = ca.student_id AND si.school_id = ca.school_id
             JOIN classes c ON ca.class_id = c.classID AND ca.school_id = c.school_id
+            LEFT JOIN fee_sponsors sponsors
+              ON si.sponsor_id = sponsors.id AND si.school_id = sponsors.school_id
             WHERE si.blocked = 'NO' AND si.school_id = %s
         """
-        params = [self.school_id, self.school_id, self.school_id, self.school_id, self.school_id, self.school_id]
+        params = [self.school_id, self.school_id, self.school_id, self.school_id, self.school_id]
         
         if academic_year_id:
-            query += " AND c.academic_year_id = %s"
+            query += " AND ca.academic_year_id = %s"
             params.append(academic_year_id)
         else:
             query += " AND ca.is_current = TRUE"
@@ -3064,6 +3552,10 @@ class FeesService:
         if stream:
             query += " AND c.stream_code = %s"
             params.append(stream)
+
+        if sponsor_id is not None:
+            query += " AND si.sponsor_id = %s"
+            params.append(sponsor_id)
             
         query += " HAVING current_balance IS NOT NULL ORDER BY c.display_name, si.AdmNo"
         
@@ -3582,17 +4074,83 @@ class FeesService:
     # 6. ENHANCED STRUCTURE MANAGEMENT (YEARLY)
     # =========================================================================
 
+    def _student_fee_category_candidates(self, student: Dict) -> List[str]:
+        candidates = []
+        seen = set()
+        for value in (student.get('student_group_name'), student.get('category'), 'General', 'all'):
+            category = str(value or '').strip()
+            normalized = category.casefold()
+            if category and normalized not in seen:
+                candidates.append(category)
+                seen.add(normalized)
+        return candidates
+
+    def _find_matching_fee_structure_id(
+        self, term_id: int, class_id: Optional[int], group_code: Optional[str],
+        category_candidates: List[str], sponsor_id: Optional[int],
+        year_id: Optional[int] = None,
+    ) -> Optional[int]:
+        scopes = []
+        if class_id:
+            scopes.append(("class_id = %s", (class_id,)))
+        if group_code and group_code.casefold() != 'all':
+            scopes.append((
+                "class_group_code COLLATE utf8mb4_unicode_ci = "
+                "CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci "
+                "AND (class_id IS NULL OR class_id = 0)",
+                (group_code,),
+            ))
+        scopes.append((
+            "class_group_code COLLATE utf8mb4_unicode_ci = 'all' "
+            "AND (class_id IS NULL OR class_id = 0)",
+            (),
+        ))
+
+        status_filter = (
+            " AND status = 'ACTIVE'"
+            if self._table_has_column('fee_structures', 'status')
+            else ''
+        )
+        for category in category_candidates:
+            for scope_filter, scope_params in scopes:
+                query = """
+                    SELECT id FROM fee_structures
+                    WHERE term_id = %s
+                """
+                params = [term_id]
+                if year_id is not None:
+                    query += " AND academic_year_id = %s"
+                    params.append(year_id)
+                query += f"""
+                    AND {scope_filter}
+                    AND student_category COLLATE utf8mb4_unicode_ci =
+                        CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                    AND sponsor_id <=> %s AND school_id = %s
+                    {status_filter}
+                    ORDER BY id DESC LIMIT 1
+                """
+                params.extend(scope_params)
+                params.extend((category, sponsor_id, self.school_id))
+                self.cursor.execute(query, tuple(params))
+                structure = self.cursor.fetchone()
+                if structure:
+                    return structure['id']
+        return None
+
     def get_student_fee_structure(self, admno: int, term_id: Optional[int] = None) -> List[Dict]:
         """
         Identify the correct fee structure and voteheads for a student.
-        Follows hierarchy: Specific Class -> Class Group -> 'all' fallback.
+        Matches assigned student groups and legacy categories, with General as a
+        fallback, while keeping sponsor structures isolated from standard fees.
         """
         # 1. Get student category and class
         self.cursor.execute("""
-            SELECT si.category, ca.class_id, c.class_group_code
+            SELECT si.category, si.sponsor_id, sg.name AS student_group_name,
+                   ca.class_id, c.class_group_code
             FROM studentinfo si
             JOIN class_allocation ca ON si.AdmNo = ca.student_id AND ca.is_current = TRUE AND si.school_id = ca.school_id
             JOIN classes c ON ca.class_id = c.classID AND ca.school_id = c.school_id
+            LEFT JOIN student_groups sg ON si.student_group_id = sg.id AND si.school_id = sg.school_id
             WHERE si.AdmNo = %s AND si.school_id = %s
         """, (admno, self.school_id))
         student = self.cursor.fetchone()
@@ -3600,11 +4158,13 @@ class FeesService:
         # Fallback for legacy students if not in class_allocation
         if not student:
             self.cursor.execute("""
-                SELECT si.category, lca.classID as class_id, c.class_group_code
+                SELECT si.category, si.sponsor_id, sg.name AS student_group_name,
+                       lca.classID as class_id, c.class_group_code
                 FROM studentinfo si
                 JOIN classallocation lca ON si.AdmNo = lca.AdmNo AND si.school_id = lca.school_id
                 JOIN classes c ON lca.classID = c.classID AND lca.school_id = c.school_id
                 JOIN academic_years ay ON ay.year = lca.thisYear AND ay.is_current = TRUE AND lca.school_id = ay.school_id
+                LEFT JOIN student_groups sg ON si.student_group_id = sg.id AND si.school_id = sg.school_id
                 WHERE si.AdmNo = %s AND si.school_id = %s
             """, (admno, self.school_id))
             student = self.cursor.fetchone()
@@ -3621,37 +4181,19 @@ class FeesService:
         if not term_id:
             return []
 
-        category = student['category'] or 'Regular'
+        category = student.get('category') or 'Regular'
+        sponsor_id = student.get('sponsor_id')
         class_id = student['class_id']
         group = student['class_group_code']
 
-        # Hierarchical lookup for structure ID
-        # 1. Specific Class
-        self.cursor.execute("""
-            SELECT id FROM fee_structures 
-            WHERE term_id = %s AND class_id = %s AND student_category = %s AND school_id = %s
-        """, (term_id, class_id, category, self.school_id))
-        res = self.cursor.fetchone()
-
-        if not res:
-            # 2. Class Group
-            self.cursor.execute("""
-                SELECT id FROM fee_structures 
-                WHERE term_id = %s AND class_group_code = %s AND student_category = %s AND school_id = %s
-                AND (class_id IS NULL OR class_id = 0)
-            """, (term_id, group, category, self.school_id))
-            res = self.cursor.fetchone()
-        
-        if not res:
-            # 3. 'all' fallback
-            self.cursor.execute("""
-                SELECT id FROM fee_structures 
-                WHERE term_id = %s AND class_group_code = 'all' AND student_category = %s AND school_id = %s
-                AND (class_id IS NULL OR class_id = 0)
-            """, (term_id, category, self.school_id))
-            res = self.cursor.fetchone()
-
-        if not res:
+        structure_id = self._find_matching_fee_structure_id(
+            term_id=term_id,
+            class_id=class_id,
+            group_code=group,
+            category_candidates=self._student_fee_category_candidates(student),
+            sponsor_id=sponsor_id,
+        )
+        if not structure_id:
             return []
 
         # Get items for this structure
@@ -3662,7 +4204,7 @@ class FeesService:
             JOIN fee_voteheads fv ON fsi.votehead_id = fv.id AND fsi.school_id = fv.school_id
             WHERE fsi.fee_structure_id = %s AND fsi.school_id = %s
             ORDER BY fv.priority ASC
-        """, (res['id'], res['id'], self.school_id))
+        """, (structure_id, structure_id, self.school_id))
         return self.cursor.fetchall()
 
     def calculate_term_total(self, admno: int, term_id: int) -> Decimal:
@@ -3682,8 +4224,7 @@ class FeesService:
             return []
 
         # Fetch all terms for the year
-        self.cursor.execute("SELECT id FROM uniform_term_dates WHERE academic_year_id = %s AND school_id = %s", (year_id, self.school_id))
-        terms = self.cursor.fetchall()
+        terms = self.get_terms_for_academic_year(year_id)
         
         breakdown = {}
         for term in terms:
@@ -3696,17 +4237,21 @@ class FeesService:
         
         return sorted(breakdown.values(), key=lambda x: x['priority'])
 
-    def create_yearly_fee_structure(self, year_id: int, class_id: Optional[int], group_code: str, category: str, term_amounts: Dict, user_id: int):
+    def create_yearly_fee_structure(
+        self, year_id: int, class_id: Optional[int], group_code: str,
+        category: str, term_amounts: Dict, user_id: int,
+        sponsor_id: Optional[int] = None,
+    ):
         """
         Creates/Updates structures for all 3 terms in one go.
         term_amounts: {votehead_id: {'t1': amount, 't2': amount, 't3': amount}}
         """
         try:
+            self._assert_sponsor_belongs_to_school(sponsor_id)
             self.connection.begin()
             
             # 1. Get terms for the year
-            self.cursor.execute("SELECT id, term_number FROM uniform_term_dates WHERE academic_year_id = %s AND school_id = %s ORDER BY term_number", (year_id, self.school_id))
-            terms = self.cursor.fetchall()
+            terms = self.get_terms_for_academic_year(year_id)
             term_map = {t['term_number']: t['id'] for t in terms}
 
             for t_num, t_id in term_map.items():
@@ -3718,8 +4263,9 @@ class FeesService:
                     AND (class_id = %s OR (class_id IS NULL AND %s IS NULL))
                     AND (class_group_code = %s)
                     AND student_category = %s
+                    AND sponsor_id <=> %s
                     AND school_id = %s
-                """, (year_id, t_id, class_id, class_id, group_code, category, self.school_id))
+                """, (year_id, t_id, class_id, class_id, group_code, category, sponsor_id, self.school_id))
                 existing = self.cursor.fetchone()
                 
                 if existing and existing['is_locked']:
@@ -3735,9 +4281,10 @@ class FeesService:
                 else:
                     logger.info(f"Creating new structure for Term {t_num}")
                     self.cursor.execute("""
-                        INSERT INTO fee_structures (academic_year_id, term_id, class_id, class_group_code, student_category, created_by, school_id)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """, (year_id, t_id, class_id, group_code, category, user_id, self.school_id))
+                        INSERT INTO fee_structures
+                            (academic_year_id, term_id, class_id, class_group_code, student_category, created_by, sponsor_id, school_id)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (year_id, t_id, class_id, group_code, category, user_id, sponsor_id, self.school_id))
                     struct_id = self.cursor.lastrowid
                 
                 total_term = Decimal("0.00")
@@ -3994,6 +4541,9 @@ def _get_fee_revenue_analysis(self, start_date: str, end_date: str,
     """Keep invoiced movements and completed allocated collections distinct by votehead."""
     ledger_query = """
         SELECT voteheads.id AS votehead_id, voteheads.name AS votehead_name,
+               accounts.id AS finance_account_id,
+               accounts.code AS finance_account_code,
+               accounts.name AS finance_account_name,
                SUM(CASE WHEN ledger.type = 'CHARGE' THEN ledger.amount ELSE 0 END) AS invoiced_amount,
                SUM(CASE WHEN ledger.type = 'ADJUSTMENT' AND ledger.description LIKE 'DEBIT NOTE:%%' THEN ledger.amount ELSE 0 END) AS debit_note_amount,
                SUM(CASE WHEN ledger.type = 'ADJUSTMENT' AND ledger.description LIKE 'CREDIT NOTE:%%' THEN ledger.amount ELSE 0 END) AS credit_note_amount,
@@ -4001,6 +4551,9 @@ def _get_fee_revenue_analysis(self, start_date: str, end_date: str,
         FROM fee_ledger ledger
         JOIN fee_voteheads voteheads
           ON ledger.votehead_id = voteheads.id AND ledger.school_id = voteheads.school_id
+        LEFT JOIN finance_accounts accounts
+          ON voteheads.finance_account_id = accounts.id
+         AND voteheads.school_id = accounts.school_id
         WHERE ledger.transaction_date BETWEEN %s AND %s AND ledger.school_id = %s
     """
     ledger_params = [start_date, end_date, self.school_id]
@@ -4010,7 +4563,7 @@ def _get_fee_revenue_analysis(self, start_date: str, end_date: str,
     if term_id is not None:
         ledger_query += " AND ledger.term_id = %s"
         ledger_params.append(term_id)
-    ledger_query += " GROUP BY voteheads.id, voteheads.name"
+    ledger_query += " GROUP BY voteheads.id, voteheads.name, accounts.id, accounts.code, accounts.name"
     self.cursor.execute(ledger_query, ledger_params)
     movements = {
         row['votehead_id']: row
@@ -4051,6 +4604,7 @@ def _get_fee_revenue_analysis(self, start_date: str, end_date: str,
     for collection in self.cursor.fetchall():
         row = movements.setdefault(collection['votehead_id'], {
             'votehead_id': collection['votehead_id'], 'votehead_name': 'Unclassified votehead',
+            'finance_account_id': None, 'finance_account_code': None, 'finance_account_name': None,
             'invoiced_amount': Decimal('0.00'), 'debit_note_amount': Decimal('0.00'),
             'credit_note_amount': Decimal('0.00'), 'waiver_amount': Decimal('0.00'),
         })
@@ -4445,7 +4999,14 @@ FeesService.bill_optional_service_subscriptions = bill_optional_service_subscrip
 def get_votehead_by_id(self, votehead_id: int) -> Optional[Dict]:
     """Fetch a single votehead by ID for the tenant."""
     self.cursor.execute(
-        "SELECT v.*, g.name as group_name FROM fee_voteheads v LEFT JOIN student_groups g ON v.applicable_student_group_id = g.id AND v.school_id = g.school_id WHERE v.id = %s AND v.school_id = %s",
+        """SELECT v.*, g.name AS group_name,
+                  a.code AS finance_account_code, a.name AS finance_account_name
+           FROM fee_voteheads v
+           LEFT JOIN student_groups g
+             ON v.applicable_student_group_id = g.id AND v.school_id = g.school_id
+           LEFT JOIN finance_accounts a
+             ON v.finance_account_id = a.id AND v.school_id = a.school_id
+           WHERE v.id = %s AND v.school_id = %s""",
         (votehead_id, self.school_id)
     )
     return self.cursor.fetchone()
@@ -4455,11 +5016,12 @@ def update_votehead(
     self, votehead_id: int, name: str, priority: int = 99,
     is_mandatory: bool = True, group_id: Optional[int] = None,
     description: str = "", is_active: bool = True,
-    code: Optional[str] = None
+    code: Optional[str] = None, finance_account_id: Optional[int] = None,
 ) -> bool:
     """Update an existing votehead."""
     if group_id:
         self._assert_student_group_belongs_to_school(group_id)
+    self._assert_income_leaf_account(finance_account_id)
     self.cursor.execute(
         "SELECT id FROM fee_voteheads WHERE id = %s AND school_id = %s",
         (votehead_id, self.school_id)
@@ -4473,7 +5035,7 @@ def update_votehead(
 
     has_code = self._table_has_column('fee_voteheads', 'code')
     code_part = ", code = %s" if has_code else ""
-    params = [name, priority, 1 if is_mandatory else 0, group_id, description, 1 if is_active else 0]
+    params = [name, priority, 1 if is_mandatory else 0, group_id, description, 1 if is_active else 0, finance_account_id]
     if has_code:
         params.append(code.strip() if code else None)
     params.extend([votehead_id, self.school_id])
@@ -4481,7 +5043,8 @@ def update_votehead(
     try:
         self.cursor.execute(f"""
             UPDATE fee_voteheads
-            SET name = %s, priority = %s, is_mandatory = %s, applicable_student_group_id = %s, description = %s, is_active = %s{code_part}
+            SET name = %s, priority = %s, is_mandatory = %s, applicable_student_group_id = %s,
+                description = %s, is_active = %s, finance_account_id = %s{code_part}
             WHERE id = %s AND school_id = %s
         """, tuple(params))
         self.connection.commit()
@@ -4511,8 +5074,30 @@ def get_fee_structure_dashboard_metrics(self, year_id: Optional[int] = None) -> 
             'active_structures': 0, 'draft_structures': 0, 'archived_structures': 0
         }
 
-    # Total active classes in year
-    self.cursor.execute("SELECT COUNT(*) AS total FROM classes WHERE academic_year_id = %s AND is_active = TRUE AND school_id = %s", (year_id, self.school_id))
+    # Older class schemas do not store an academic_year_id on classes.
+    if self._table_has_column('classes', 'academic_year_id'):
+        self.cursor.execute(
+            "SELECT COUNT(*) AS total FROM classes WHERE academic_year_id = %s AND is_active = TRUE AND school_id = %s",
+            (year_id, self.school_id),
+        )
+    else:
+        self.cursor.execute("""
+            SELECT COUNT(DISTINCT class_rows.class_id) AS total
+            FROM (
+                SELECT allocations.class_id
+                FROM class_allocation allocations
+                WHERE allocations.academic_year_id = %s AND allocations.school_id = %s
+                UNION
+                SELECT legacy.classID AS class_id
+                FROM classallocation legacy
+                JOIN academic_years years
+                  ON CAST(legacy.thisYear AS CHAR) = CAST(years.year AS CHAR)
+                 AND legacy.school_id = years.school_id
+                WHERE years.id = %s AND legacy.school_id = %s
+            ) class_rows
+            JOIN classes c ON c.classID = class_rows.class_id AND c.school_id = %s
+            WHERE c.is_active = TRUE
+        """, (year_id, self.school_id, year_id, self.school_id, self.school_id))
     total_classes = self.cursor.fetchone()['total'] or 0
 
     has_status = self._table_has_column('fee_structures', 'status')
@@ -4527,9 +5112,9 @@ def get_fee_structure_dashboard_metrics(self, year_id: Optional[int] = None) -> 
         # Count unique annual structure versions by status (grouping terms per version)
         self.cursor.execute("""
             SELECT
-                COUNT(DISTINCT CASE WHEN status = 'ACTIVE' THEN CONCAT(COALESCE(class_id, 0), '-', class_group_code, '-', student_category, '-', COALESCE(version_number, 1)) END) as active_count,
-                COUNT(DISTINCT CASE WHEN status = 'DRAFT' THEN CONCAT(COALESCE(class_id, 0), '-', class_group_code, '-', student_category, '-', COALESCE(version_number, 1)) END) as draft_count,
-                COUNT(DISTINCT CASE WHEN status = 'ARCHIVED' THEN CONCAT(COALESCE(class_id, 0), '-', class_group_code, '-', student_category, '-', COALESCE(version_number, 1)) END) as archived_count
+                COUNT(DISTINCT CASE WHEN status = 'ACTIVE' THEN CONCAT(COALESCE(class_id, 0), '-', class_group_code, '-', student_category, '-', COALESCE(version_number, 1), '-', COALESCE(sponsor_id, 0)) END) as active_count,
+                COUNT(DISTINCT CASE WHEN status = 'DRAFT' THEN CONCAT(COALESCE(class_id, 0), '-', class_group_code, '-', student_category, '-', COALESCE(version_number, 1), '-', COALESCE(sponsor_id, 0)) END) as draft_count,
+                COUNT(DISTINCT CASE WHEN status = 'ARCHIVED' THEN CONCAT(COALESCE(class_id, 0), '-', class_group_code, '-', student_category, '-', COALESCE(version_number, 1), '-', COALESCE(sponsor_id, 0)) END) as archived_count
             FROM fee_structures
             WHERE academic_year_id = %s AND school_id = %s
         """, (year_id, self.school_id))
@@ -4542,7 +5127,9 @@ def get_fee_structure_dashboard_metrics(self, year_id: Optional[int] = None) -> 
         self.cursor.execute("""
             SELECT COUNT(DISTINCT class_id) as configured
             FROM fee_structures
-            WHERE academic_year_id = %s AND status = 'ACTIVE' AND class_id IS NOT NULL AND class_id > 0 AND school_id = %s
+            WHERE academic_year_id = %s AND status = 'ACTIVE'
+              AND class_id IS NOT NULL AND class_id > 0
+              AND sponsor_id IS NULL AND school_id = %s
         """, (year_id, self.school_id))
         configured_classes = self.cursor.fetchone()['configured'] or 0
     else:
@@ -4617,27 +5204,42 @@ def get_assigned_students_for_structure(self, structure_id: int) -> List[Dict]:
     class_id = struct['class_id']
     group_code = struct['class_group_code']
     category = struct['student_category']
+    sponsor_id = struct.get('sponsor_id')
 
     query = """
-        SELECT DISTINCT si.AdmNo, si.FName, si.MName, si.SName, si.category, c.display_name as class_name,
-               (SELECT balance_after FROM fee_ledger WHERE admno = si.AdmNo AND school_id = %s ORDER BY id DESC LIMIT 1) as balance
+        SELECT DISTINCT si.AdmNo, si.FName, si.MName, si.SName, si.category,
+               sg.name AS student_group_name, si.sponsor_id, sponsors.name AS sponsor_name,
+               c.classID AS class_id, c.stream_code, c.display_name as class_name,
+               (SELECT balance_after FROM fee_ledger
+                WHERE admno = si.AdmNo COLLATE utf8mb4_general_ci
+                  AND school_id = %s ORDER BY id DESC LIMIT 1) as balance
         FROM studentinfo si
+        LEFT JOIN student_groups sg ON si.student_group_id = sg.id AND si.school_id = sg.school_id
+        LEFT JOIN fee_sponsors sponsors ON si.sponsor_id = sponsors.id AND si.school_id = sponsors.school_id
         JOIN class_allocation ca ON si.AdmNo = ca.student_id AND ca.is_current = TRUE AND si.school_id = ca.school_id
         JOIN classes c ON ca.class_id = c.classID AND ca.school_id = c.school_id
-        WHERE si.school_id = %s AND ca.academic_year_id = %s AND si.blocked = 'NO'
+        WHERE si.school_id = %s AND ca.academic_year_id = %s
+          AND LOWER(CONVERT(si.blocked USING utf8mb4)) IN ('0', 'no', 'false')
+          AND si.sponsor_id <=> %s
+          AND (
+              LOWER(CONVERT(%s USING utf8mb4)) COLLATE utf8mb4_unicode_ci IN ('general', 'all')
+              OR si.category COLLATE utf8mb4_unicode_ci =
+                    CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+              OR sg.name COLLATE utf8mb4_unicode_ci =
+                    CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+          )
     """
-    params = [self.school_id, self.school_id, year_id]
+    params = [self.school_id, self.school_id, year_id, sponsor_id, category, category, category]
 
     if class_id:
         query += " AND ca.class_id = %s"
         params.append(class_id)
     elif group_code and group_code != 'all':
-        query += " AND c.class_group_code = %s"
+        query += """
+            AND c.class_group_code COLLATE utf8mb4_unicode_ci =
+                CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+        """
         params.append(group_code)
-
-    if category and category != 'all':
-        query += " AND si.category = %s"
-        params.append(category)
 
     query += " ORDER BY c.display_name ASC, si.FName ASC"
     self.cursor.execute(query, tuple(params))
@@ -4786,9 +5388,14 @@ FeesService.get_student_billing_profiles_history = get_student_billing_profiles_
     # FEE STRUCTURE VERSIONING ENGINE (PHASE 2 & PHASE 12/13)
     # =========================================================================
 
-def _generate_scope_key(self, academic_year_id: int, term_id: int, class_id: Optional[int], class_group_code: Optional[str], student_category: str) -> str:
+def _generate_scope_key(
+    self, academic_year_id: int, term_id: int, class_id: Optional[int],
+    class_group_code: Optional[str], student_category: str,
+    sponsor_id: Optional[int] = None,
+) -> str:
     c_part = f"C{class_id}" if class_id else f"G{class_group_code or 'all'}"
-    return f"Y{academic_year_id}-T{term_id}-{c_part}-{(student_category or 'REGULAR').strip().upper()}"
+    sponsor_part = f"-S{sponsor_id}" if sponsor_id is not None else ""
+    return f"Y{academic_year_id}-T{term_id}-{c_part}-{(student_category or 'REGULAR').strip().upper()}{sponsor_part}"
 
 
 def clone_fee_structure_version(self, parent_version_id: int, user_id: int) -> int:
@@ -4808,6 +5415,7 @@ def clone_fee_structure_version(self, parent_version_id: int, user_id: int) -> i
     p_class = parent['class_id']
     p_group = parent['class_group_code']
     p_category = parent['student_category']
+    p_sponsor_id = parent.get('sponsor_id')
     p_version = parent.get('version_number') or 1
 
     # Check if versioning columns exist in fee_structures table
@@ -4820,9 +5428,10 @@ def clone_fee_structure_version(self, parent_version_id: int, user_id: int) -> i
               AND (class_id = %s OR (class_id IS NULL AND %s IS NULL))
               AND class_group_code = %s
               AND student_category = %s
+              AND sponsor_id <=> %s
               AND (version_number = %s OR id = %s)
               AND school_id = %s
-        """, (p_year, p_class, p_class, p_group, p_category, p_version, parent_version_id, self.school_id))
+        """, (p_year, p_class, p_class, p_group, p_category, p_sponsor_id, p_version, parent_version_id, self.school_id))
         sibling_terms = self.cursor.fetchall()
 
         self.cursor.execute("""
@@ -4831,8 +5440,9 @@ def clone_fee_structure_version(self, parent_version_id: int, user_id: int) -> i
               AND (class_id = %s OR (class_id IS NULL AND %s IS NULL))
               AND class_group_code = %s
               AND student_category = %s
+              AND sponsor_id <=> %s
               AND school_id = %s
-        """, (p_year, p_class, p_class, p_group, p_category, self.school_id))
+        """, (p_year, p_class, p_class, p_group, p_category, p_sponsor_id, self.school_id))
         max_row = self.cursor.fetchone()
         next_version = ((max_row.get('max_v') if max_row else None) or p_version or 1) + 1
     else:
@@ -4842,8 +5452,9 @@ def clone_fee_structure_version(self, parent_version_id: int, user_id: int) -> i
               AND (class_id = %s OR (class_id IS NULL AND %s IS NULL))
               AND class_group_code = %s
               AND student_category = %s
+              AND sponsor_id <=> %s
               AND school_id = %s
-        """, (p_year, p_class, p_class, p_group, p_category, self.school_id))
+        """, (p_year, p_class, p_class, p_group, p_category, p_sponsor_id, self.school_id))
         sibling_terms = self.cursor.fetchall()
         next_version = 2
 
@@ -4863,7 +5474,9 @@ def clone_fee_structure_version(self, parent_version_id: int, user_id: int) -> i
             items = self.cursor.fetchall()
 
             scope_key = t_struct.get('scope_key') or self._generate_scope_key(
-                t_struct['academic_year_id'], t_struct['term_id'], t_struct['class_id'], t_struct['class_group_code'], t_struct['student_category']
+                t_struct['academic_year_id'], t_struct['term_id'], t_struct['class_id'],
+                t_struct['class_group_code'], t_struct['student_category'],
+                t_struct.get('sponsor_id'),
             )
 
             if has_version_number:
@@ -4871,23 +5484,24 @@ def clone_fee_structure_version(self, parent_version_id: int, user_id: int) -> i
                     INSERT INTO fee_structures
                         (academic_year_id, term_id, class_id, class_group_code, student_category,
                          version_number, status, approval_status, parent_version_id, scope_key,
-                         total_amount, created_by, school_id)
-                    VALUES (%s, %s, %s, %s, %s, %s, 'DRAFT', 'PENDING', %s, %s, %s, %s, %s)
+                         total_amount, created_by, sponsor_id, school_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, 'DRAFT', 'PENDING', %s, %s, %s, %s, %s, %s)
                 """, (
                     t_struct['academic_year_id'], t_struct['term_id'], t_struct['class_id'],
                     t_struct['class_group_code'], t_struct['student_category'], next_version,
-                    t_id, scope_key, t_struct['total_amount'], user_id, self.school_id
+                    t_id, scope_key, t_struct['total_amount'], user_id,
+                    t_struct.get('sponsor_id'), self.school_id
                 ))
             else:
                 self.cursor.execute("""
                     INSERT INTO fee_structures
                         (academic_year_id, term_id, class_id, class_group_code, student_category,
-                         total_amount, created_by, school_id)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                         total_amount, created_by, sponsor_id, school_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (
                     t_struct['academic_year_id'], t_struct['term_id'], t_struct['class_id'],
                     t_struct['class_group_code'], t_struct['student_category'],
-                    t_struct['total_amount'], user_id, self.school_id
+                    t_struct['total_amount'], user_id, t_struct.get('sponsor_id'), self.school_id
                 ))
 
             new_struct_id = self.cursor.lastrowid

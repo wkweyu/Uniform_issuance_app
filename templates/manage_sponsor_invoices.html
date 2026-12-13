@@ -1,0 +1,134 @@
+{% extends 'base.html' %}
+
+{% block title %}Sponsor Invoices{% endblock %}
+
+{% block content %}
+<div class="container mx-auto px-4 py-8">
+    <div class="mb-6">
+        <nav class="mb-3 text-xs font-bold uppercase tracking-widest text-slate-400" aria-label="Breadcrumb">
+            <a href="{{ url_for('fees.fees_dashboard') }}" class="hover:text-indigo-600">Fees</a>
+            <span class="mx-2">/</span>
+            <a href="{{ url_for('fees.manage_sponsors') }}" class="hover:text-indigo-600">Sponsors</a>
+            <span class="mx-2">/</span>
+            <span class="text-slate-700">Sponsor Invoices</span>
+        </nav>
+        <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div>
+                <h1 class="text-3xl font-black text-slate-900">Sponsor Invoices</h1>
+                <p class="mt-1 text-sm text-slate-500">Consolidated statements for term charges already posted to student fee ledgers.</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <a href="{{ url_for('fees.bulk_invoice') }}" class="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-black uppercase tracking-wider text-indigo-700 hover:bg-indigo-100">Term Invoicing</a>
+                <a href="{{ url_for('fees.manage_sponsors') }}" class="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-black uppercase tracking-wider text-slate-700 hover:bg-slate-50">Sponsor Management</a>
+            </div>
+        </div>
+    </div>
+
+    <section class="mb-6 rounded-2xl border border-indigo-100 bg-indigo-50 p-5">
+        <h2 class="text-sm font-black uppercase tracking-wider text-indigo-950">Term billing is the source of charges</h2>
+        <p class="mt-1 text-sm text-indigo-900">First assign students to sponsors, configure the matching sponsor fee structures, and run Term Invoicing. This page does not create or alter student charges; it groups eligible sponsor-attributed term ledger charges into a printable statement.</p>
+        <a href="{{ url_for('fees.bulk_invoice') }}" class="mt-3 inline-flex rounded-lg bg-indigo-700 px-4 py-2 text-xs font-black uppercase tracking-wider text-white hover:bg-indigo-800">Open Term Invoicing</a>
+    </section>
+
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <h2 class="mb-1 text-lg font-black text-slate-900">Consolidate posted term charges</h2>
+        <p class="mb-4 text-xs text-slate-500">Only charges already invoiced through the term billing workflow can be included.</p>
+        <form method="POST" class="grid grid-cols-1 items-end gap-4 md:grid-cols-4">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div>
+                <label class="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-500">Sponsor</label>
+                <select name="sponsor_id" required class="w-full rounded-xl border border-slate-200 px-3 py-2.5">
+                    <option value="">Select sponsor</option>
+                    {% for sponsor in active_sponsors %}
+                    <option value="{{ sponsor.id }}">{{ sponsor.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-500">Academic year</label>
+                <select name="year_id" required class="w-full rounded-xl border border-slate-200 px-3 py-2.5">
+                    <option value="">Select year</option>
+                    {% for year in years %}
+                    <option value="{{ year.id }}">{{ year.year }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="mb-1 block text-xs font-bold uppercase tracking-wider text-slate-500">Term</label>
+                <select name="term_id" required class="w-full rounded-xl border border-slate-200 px-3 py-2.5">
+                    <option value="">Select term</option>
+                    {% for term in terms %}
+                    <option value="{{ term.id }}">Term {{ term.term_number }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <button class="rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-black uppercase tracking-wider text-white hover:bg-indigo-700">Create sponsor statement</button>
+        </form>
+    </section>
+
+    <section class="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="border-b border-slate-100 px-6 py-5">
+            <h2 class="text-lg font-black text-slate-900">Sponsor statement register</h2>
+            <p class="mt-1 text-xs text-slate-500">Filter previously consolidated statements by sponsor and academic period.</p>
+        </div>
+        <form method="GET" class="grid grid-cols-1 gap-3 border-b border-slate-100 bg-slate-50 p-5 sm:grid-cols-2 lg:grid-cols-4">
+            <label class="text-[10px] font-black uppercase tracking-wider text-slate-500">Sponsor
+                <select name="sponsor_id" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                    <option value="">All sponsors</option>
+                    {% for sponsor in sponsors %}
+                    <option value="{{ sponsor.id }}" {% if selected_sponsor_id == sponsor.id %}selected{% endif %}>{{ sponsor.name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label class="text-[10px] font-black uppercase tracking-wider text-slate-500">Academic year
+                <select name="year_id" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                    <option value="">All years</option>
+                    {% for year in years %}
+                    <option value="{{ year.id }}" {% if selected_year_id == year.id %}selected{% endif %}>{{ year.year }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label class="text-[10px] font-black uppercase tracking-wider text-slate-500">Term
+                <select name="term_id" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                    <option value="">All terms</option>
+                    {% for term in terms %}
+                    <option value="{{ term.id }}" {% if selected_term_id == term.id %}selected{% endif %}>Term {{ term.term_number }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <div class="flex items-end gap-2">
+                <button class="flex-1 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-black uppercase tracking-wider text-white hover:bg-slate-700">Filter register</button>
+                <a href="{{ url_for('fees.manage_sponsor_invoices') }}" class="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-100">Reset</a>
+            </div>
+        </form>
+        <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-slate-200 text-sm">
+                <thead class="bg-slate-50 text-left text-[10px] font-black uppercase tracking-wider text-slate-500">
+                    <tr>
+                        <th class="px-6 py-3">Statement</th>
+                        <th class="px-6 py-3">Sponsor</th>
+                        <th class="px-6 py-3">Period</th>
+                        <th class="px-6 py-3 text-right">Amount</th>
+                        <th class="px-6 py-3">Issued</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100 text-slate-700">
+                    {% for invoice in invoices %}
+                    <tr>
+                        <td class="px-6 py-3 font-semibold">
+                            <a class="font-bold text-indigo-700 hover:underline" href="{{ url_for('fees.view_sponsor_invoice', invoice_id=invoice.id) }}">{{ invoice.invoice_no }}</a>
+                        </td>
+                        <td class="px-6 py-3">{{ invoice.sponsor_name }}</td>
+                        <td class="px-6 py-3">{{ invoice.academic_year }} / Term {{ invoice.term_number }}</td>
+                        <td class="px-6 py-3 text-right">{{ invoice.total_amount | currency }}</td>
+                        <td class="px-6 py-3">{{ invoice.issued_on }}</td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="5" class="px-6 py-10 text-center text-slate-500">No sponsor statements match this period.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+{% endblock %}

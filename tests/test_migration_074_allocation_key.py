@@ -242,9 +242,9 @@ def test_legacy_view_must_be_a_direct_student_id_projection():
 
 def test_migration_074_is_ordered_after_073_and_keeps_legacy_migrations_unchanged():
     files = __import__('migrate_db')._get_migration_files()
-    assert files[-1] == 'migrations/074_align_class_allocation_student_id_with_canonical_admission_key.sql'
-    assert files.index('migrations/073_backfill_unambiguous_legacy_staff_memberships.sql') < files.index(files[-1])
-    with open(files[-1], encoding='utf-8') as migration:
+    migration_path = 'migrations/074_align_class_allocation_student_id_with_canonical_admission_key.sql'
+    assert files.index('migrations/073_backfill_unambiguous_legacy_staff_memberships.sql') < files.index(migration_path)
+    with open(migration_path, encoding='utf-8') as migration:
         assert migration.read().strip() == """-- Align the modern allocation key with the installed canonical student key.
 -- The runner handles this marker with a metadata-driven, fail-closed routine.
 SELECT 'migration-074-canonical-allocation-key-v1';"""

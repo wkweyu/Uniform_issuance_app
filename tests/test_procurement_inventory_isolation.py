@@ -2404,6 +2404,7 @@ def test_fees_service_rejects_custom_invoice_with_foreign_votehead():
             ('one', {'AdmNo': '1001'}),
             ('one', {'id': 2026}),
             ('one', {'id': 1}),
+            ('one', {'sponsor_id': None}),
             ('one', {'year': 2026}),
             ('one', {'term_number': 1}),
             ('all', []),
@@ -2429,6 +2430,7 @@ def test_fees_service_rejects_custom_invoice_with_invalid_votehead_id_before_str
             ('one', {'AdmNo': '1001'}),
             ('one', {'id': 2026}),
             ('one', {'id': 1}),
+            ('one', {'sponsor_id': None}),
             ('one', {'year': 2026}),
             ('one', {'term_number': 1}),
         ]

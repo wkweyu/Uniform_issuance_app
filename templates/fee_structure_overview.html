@@ -45,12 +45,17 @@
                 {% set category = key[1] %}
                 {% set group_code = key[2] %}
                 {% set class_id = key[3] %}
+                {% set sponsor_id = key[4] %}
+                {% set sponsor_name = key[5] %}
                 {% set year_total = namespace(sum=0) %}
                 
                 <tr class="hover:bg-blue-50 transition-colors">
                     <td class="px-4 py-4 border-r border-gray-300">
                         <div class="font-black text-gray-900 text-sm leading-tight">{{ label }}</div>
                         <div class="text-[9px] text-gray-400 font-bold uppercase tracking-widest mt-0.5">{{ category }}</div>
+                        <div class="text-[9px] font-bold {% if sponsor_name %}text-indigo-700{% else %}text-gray-400{% endif %} mt-0.5">
+                            {% if sponsor_name %}Sponsor: {{ sponsor_name }}{% else %}Standard structure{% endif %}
+                        </div>
                     </td>
                     {% for t in terms %}
                         {% set amt = row[t.id]|default(0) %}
@@ -63,7 +68,7 @@
                         {{ year_total.sum | currency }}
                     </td>
                     <td class="px-4 py-4 text-center no-print border-l border-gray-200">
-                        <a href="{{ url_for('fees.fee_structure_card', year_id=year_id, group_code=group_code, class_id=class_id or '', category=category) }}"
+                        <a href="{{ url_for('fees.fee_structure_card', year_id=year_id, group_code=group_code, class_id=class_id or '', category=category, sponsor_id=sponsor_id or '') }}"
                            class="text-blue-600 hover:text-blue-800 font-black uppercase text-[9px] tracking-widest underline decoration-2 underline-offset-4">
                            Full Card
                         </a>

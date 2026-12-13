@@ -49,6 +49,42 @@
                     </div>
                 </div>
 
+                <div class="p-6 border-b bg-indigo-50">
+                    <h2 class="text-lg font-bold text-indigo-900 mb-4">Step 2: Filter Students</h2>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+                        <div>
+                            <label class="block text-gray-700 text-sm font-bold mb-2">Sponsor</label>
+                            <select name="sponsor_id" class="w-full border rounded px-3 py-2 bg-white">
+                                <option value="">All sponsors</option>
+                                {% for sponsor in sponsors %}
+                                <option value="{{ sponsor.id }}" {% if selected_sponsor_id|string == sponsor.id|string %}selected{% endif %}>{{ sponsor.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-gray-700 text-sm font-bold mb-2">Student group / category</label>
+                            <select name="student_category" class="w-full border rounded px-3 py-2 bg-white">
+                                <option value="">All groups and categories</option>
+                                {% for category in categories %}
+                                <option value="{{ category }}" {% if selected_category == category %}selected{% endif %}>{{ category }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-gray-700 text-sm font-bold mb-2">Stream</label>
+                            <select name="stream_code" class="w-full border rounded px-3 py-2 bg-white">
+                                <option value="">All streams</option>
+                                {% for stream in streams %}
+                                <option value="{{ stream }}" {% if selected_stream == stream %}selected{% endif %}>Stream {{ stream }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                    <p class="text-xs text-indigo-800 mt-3">
+                        Sponsored students are billed only against their sponsor’s structure. A matching General structure can cover the sponsor’s other student categories where no more specific category structure exists.
+                    </p>
+                </div>
+
                 <!-- Step 1.5: Optional Votehead-specific invoicing -->
                 <div class="p-6 border-b bg-orange-50">
                     <div class="flex items-center mb-4">
@@ -77,7 +113,7 @@
 
                 <div class="p-6">
                     <div class="flex justify-between items-center mb-4">
-                        <h2 class="text-lg font-bold text-gray-800">Step 2: Select Classes</h2>
+                        <h2 class="text-lg font-bold text-gray-800">Step 3: Select Classes</h2>
                         <div class="text-sm space-x-3">
                             <button type="button" onclick="toggleAll(true)" class="text-blue-600 hover:underline">Select All</button>
                             <button type="button" onclick="toggleAll(false)" class="text-gray-500 hover:underline">Deselect All</button>

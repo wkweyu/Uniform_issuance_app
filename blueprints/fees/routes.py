@@ -84,6 +84,48 @@ def _required_id_list(values, field_name):
     return parsed_values
 
 
+def _sponsor_student_directory_filters(service, class_service, sponsors):
+    sponsor_filter = (request.args.get('sponsor_id') or '').strip()
+    sponsor_id = None
+    unassigned_only = sponsor_filter == 'unassigned'
+    if sponsor_filter and not unassigned_only:
+        sponsor_id = _required_int(sponsor_filter, 'sponsor_id')
+        if sponsor_id not in {sponsor['id'] for sponsor in sponsors}:
+            abort(400)
+
+    class_id = _optional_int(request.args.get('class_id'), 'class_id')
+    classes = class_service.get_active_classes()
+    if class_id is not None and class_id not in {item['classID'] for item in classes}:
+        abort(400)
+
+    selected_class_name = next(
+        (item['display_name'] for item in classes if item['classID'] == class_id),
+        None,
+    )
+    selected_sponsor_name = (
+        'Unassigned' if unassigned_only
+        else next((item['name'] for item in sponsors if item['id'] == sponsor_id), None)
+    )
+
+    streams = service.get_distinct_stream_codes()
+    stream = (request.args.get('stream') or '').strip().upper() or None
+    if stream and stream not in streams:
+        abort(400)
+
+    return {
+        'sponsor_id': sponsor_id,
+        'unassigned_only': unassigned_only,
+        'sponsor_filter': sponsor_filter,
+        'selected_sponsor_name': selected_sponsor_name,
+        'class_id': class_id,
+        'selected_class_name': selected_class_name,
+        'stream': stream,
+        'search': (request.args.get('search') or '').strip()[:100],
+        'classes': classes,
+        'streams': streams,
+    }
+
+
 def _build_fee_structure_items(votehead_ids, amounts):
     items = []
     for index, (votehead_id, amount) in enumerate(zip(votehead_ids, amounts), start=1):
@@ -95,18 +137,23 @@ def _build_fee_structure_items(votehead_ids, amounts):
     return items
 
 
-def _build_fee_structure_card_context(service, class_service, year_id, group_code, class_id, category):
+def _build_fee_structure_card_context(service, class_service, year_id, group_code, class_id, category, sponsor_id=None):
     if not year_id:
         academic_year = class_service.get_current_academic_year()
         year_id = academic_year['id'] if academic_year else None
 
     class_id = _optional_int(class_id, 'class_id')
+    sponsor_id = _optional_int(sponsor_id, 'sponsor_id')
     terms = service.get_terms_for_academic_year(year_id)
     voteheads = service.get_voteheads()
     data = {votehead['id']: {'name': votehead['name'], 'terms': {term['id']: 0 for term in terms}, 'yearly': 0} for votehead in voteheads}
 
     is_locked = False
-    items = service.get_structure_card_items(year_id, category, class_id=class_id, group_code=group_code)
+    items = service.get_structure_card_items(
+        year_id, category, class_id=class_id, group_code=group_code,
+        sponsor_id=sponsor_id,
+    )
+    sponsor_name = items[0].get('sponsor_name') if items else None
     for item in items:
         if item['votehead_id'] in data:
             data[item['votehead_id']]['terms'][item['term_id']] = item['amount']
@@ -129,6 +176,8 @@ def _build_fee_structure_card_context(service, class_service, year_id, group_cod
         'group_code': group_code,
         'class_id': class_id,
         'category': category,
+        'sponsor_id': sponsor_id,
+        'sponsor_name': sponsor_name,
         'selected_label': selected_label,
         'is_locked': is_locked,
     }
@@ -292,7 +341,7 @@ def fee_revenue_analysis_report():
         if export_format == 'csv':
             return _csv_attachment(
                 f'fee-revenue-analysis-{start_date}-to-{end_date}.csv',
-                [('Fee Revenue Analysis', ('votehead_name', 'invoiced_amount', 'debit_note_amount', 'credit_note_amount', 'waiver_amount', 'collected_amount'), records)],
+                [('Fee Revenue Analysis', ('votehead_name', 'finance_account_code', 'finance_account_name', 'invoiced_amount', 'debit_note_amount', 'credit_note_amount', 'waiver_amount', 'collected_amount'), records)],
             )
         return render_template(
             'fee_revenue_analysis_report.html', records=records,
@@ -492,6 +541,7 @@ def fee_balances_report():
     try:
         academic_year_id = _optional_int(request.args.get('academic_year_id'), 'academic_year_id')
         class_id = _optional_int(request.args.get('class_id'), 'class_id')
+        sponsor_id = _optional_int(request.args.get('sponsor_id'), 'sponsor_id')
     except ValueError:
         abort(400)
     stream = (request.args.get('stream') or '').strip().upper() or None
@@ -504,21 +554,28 @@ def fee_balances_report():
         years = class_service.get_all_academic_years()
         classes = class_service.get_active_classes()
         streams = service.get_distinct_stream_codes()
+        sponsors = service.get_sponsors(active_only=False)
         if academic_year_id and academic_year_id not in {item['id'] for item in years}:
             abort(400)
         if class_id and class_id not in {item['classID'] for item in classes}:
             abort(400)
         if stream and stream not in streams:
             abort(400)
-        data = service.get_fee_balances_report(
-            academic_year_id=academic_year_id,
-            class_id=class_id,
-            stream=stream,
-        )
+        if sponsor_id and sponsor_id not in {item['id'] for item in sponsors}:
+            abort(400)
+        report_filters = {
+            'academic_year_id': academic_year_id,
+            'class_id': class_id,
+            'stream': stream,
+        }
+        if sponsor_id is not None:
+            report_filters['sponsor_id'] = sponsor_id
+        data = service.get_fee_balances_report(**report_filters)
 
         return render_template('report_fee_balances.html',
-                             data=data, years=years, classes=classes, streams=streams,
-                             academic_year_id=academic_year_id, class_id=class_id, stream=stream)
+                             data=data, years=years, classes=classes, streams=streams, sponsors=sponsors,
+                             academic_year_id=academic_year_id, class_id=class_id, stream=stream,
+                             sponsor_id=sponsor_id)
     finally:
         connection.close()
 
@@ -548,7 +605,8 @@ def manage_voteheads():
                 name=_required_text(request.form.get('name'), 'name'),
                 priority=_required_int(request.form.get('priority', 99), 'priority'),
                 group_id=_optional_int(request.form.get('group_id'), 'group_id'),
-                description=request.form.get('description', '').strip()
+                description=request.form.get('description', '').strip(),
+                finance_account_id=_optional_int(request.form.get('finance_account_id'), 'finance_account_id'),
             )
             flash("Votehead created.", "success")
         except (ValueError, FeesError) as e:
@@ -558,8 +616,222 @@ def manage_voteheads():
 
     voteheads = service.get_voteheads(active_only=False)
     student_groups = service.get_student_groups()
+    finance_accounts = service.get_fee_account_options()
     connection.close()
-    return render_template('manage_voteheads.html', voteheads=voteheads, student_groups=student_groups)
+    return render_template(
+        'manage_voteheads.html',
+        voteheads=voteheads,
+        student_groups=student_groups,
+        finance_accounts=finance_accounts,
+    )
+
+
+@fees_bp.route('/admin/fees/sponsors', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def manage_sponsors():
+    connection = get_db_connection()
+    service = FeesService(connection)
+    class_service = ClassManagementService(connection, school_id=service.school_id)
+    try:
+        if request.method == 'POST':
+            action = request.form.get('action')
+            if action == 'create':
+                service.create_sponsor(
+                    name=_required_text(request.form.get('name'), 'name'),
+                    contact_person=request.form.get('contact_person'),
+                    email=request.form.get('email'),
+                    phone=request.form.get('phone'),
+                    user_id=session['userNo'],
+                )
+                flash('Sponsor created.', 'success')
+            elif action in {'assign', 'bulk_assign'}:
+                if request.form.get('apply_scope') == 'all_matching':
+                    sponsor_filter = (request.form.get('sponsor_id_filter') or '').strip()
+                    class_id = _optional_int(request.form.get('class_id'), 'class_id')
+                    stream = (request.form.get('stream') or '').strip().upper() or None
+                    search = (request.form.get('search') or '').strip()[:100]
+                    if not any((sponsor_filter, class_id is not None, stream, search)):
+                        raise ValueError(
+                            'Choose a sponsor, class, stream, or search term before applying to all matching students.'
+                        )
+                    sponsor_id_filter = (
+                        _required_int(sponsor_filter, 'sponsor_id')
+                        if sponsor_filter and sponsor_filter != 'unassigned'
+                        else None
+                    )
+                    students = service.get_sponsor_student_directory(
+                        sponsor_id=sponsor_id_filter,
+                        class_id=class_id,
+                        stream=stream,
+                        search=search,
+                        unassigned_only=sponsor_filter == 'unassigned',
+                        limit=None,
+                    )
+                    admnos = [student['AdmNo'] for student in students]
+                else:
+                    admnos = request.form.getlist('admnos')
+                    if not admnos and request.form.get('admno'):
+                        admnos = [request.form.get('admno')]
+                sponsor_choice = request.form.get('sponsor_id')
+                sponsor_id = (
+                    None if sponsor_choice in (None, '', 'remove')
+                    else _required_int(sponsor_choice, 'sponsor_id')
+                )
+                result = service.assign_students_sponsor(admnos, sponsor_id)
+                if result['updated']:
+                    flash(
+                        f"Updated sponsor assignment for {len(result['updated'])} student(s).",
+                        'success',
+                    )
+                if result['unchanged']:
+                    flash(
+                        f"{len(result['unchanged'])} student(s) already had that sponsor.",
+                        'info',
+                    )
+                if result['skipped']:
+                    skipped_names = ', '.join(
+                        row['admno'] for row in result['skipped'][:10]
+                    )
+                    remaining = len(result['skipped']) - 10
+                    suffix = f" and {remaining} more" if remaining > 0 else ''
+                    flash(
+                        "Students with outstanding balances were not reassigned: "
+                        f"{skipped_names}{suffix}. Settle their balances first.",
+                        'warning',
+                    )
+            else:
+                raise ValueError('Select a valid sponsor action.')
+
+            filter_args = {}
+            sponsor_filter = request.form.get('sponsor_id_filter')
+            if sponsor_filter:
+                filter_args['sponsor_id'] = sponsor_filter
+            for key in ('class_id', 'stream', 'search'):
+                if request.form.get(key):
+                    filter_args[key] = request.form.get(key)
+            return redirect(url_for('fees.manage_sponsors', **filter_args))
+
+        sponsors = service.get_sponsors(active_only=False)
+        filters = _sponsor_student_directory_filters(service, class_service, sponsors)
+        student_rows = service.get_sponsor_student_directory(
+            sponsor_id=filters['sponsor_id'],
+            class_id=filters['class_id'],
+            stream=filters['stream'],
+            search=filters['search'],
+            unassigned_only=filters['unassigned_only'],
+        )
+        return render_template(
+            'manage_sponsors.html',
+            sponsors=sponsors,
+            active_sponsors=service.get_sponsors(),
+            student_rows=student_rows,
+            filters=filters,
+            student_limit=500,
+        )
+    except (ValueError, FeesError) as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('fees.manage_sponsors'))
+    finally:
+        connection.close()
+
+
+@fees_bp.route('/admin/fees/reports/sponsored-students')
+@login_required
+@admin_required
+def sponsor_students_report():
+    connection = get_db_connection()
+    service = FeesService(connection)
+    class_service = ClassManagementService(connection, school_id=service.school_id)
+    try:
+        sponsors = service.get_sponsors(active_only=False)
+        filters = _sponsor_student_directory_filters(service, class_service, sponsors)
+        students = service.get_sponsor_student_directory(
+            sponsor_id=filters['sponsor_id'],
+            class_id=filters['class_id'],
+            stream=filters['stream'],
+            search=filters['search'],
+            unassigned_only=filters['unassigned_only'],
+            limit=None,
+        )
+        if request.args.get('export') == 'csv':
+            return _csv_attachment(
+                'sponsored-students-report.csv',
+                [('Sponsored Student Roster', (
+                    'AdmNo', 'FName', 'SName', 'class_name', 'stream_code',
+                    'sponsor_name', 'category',
+                ), students)],
+            )
+        return render_template(
+            'sponsored_students_report.html',
+            students=students,
+            filters=filters,
+            generated_at=datetime.now(),
+        )
+    finally:
+        connection.close()
+
+
+@fees_bp.route('/admin/fees/sponsors/invoices', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def manage_sponsor_invoices():
+    connection = get_db_connection()
+    service = FeesService(connection)
+    class_service = ClassManagementService(connection, school_id=service.school_id)
+    try:
+        if request.method == 'POST':
+            invoice_id = service.create_sponsor_invoice(
+                sponsor_id=_required_int(request.form.get('sponsor_id'), 'sponsor_id'),
+                year_id=_required_int(request.form.get('year_id'), 'year_id'),
+                term_id=_required_int(request.form.get('term_id'), 'term_id'),
+                user_id=session['userNo'],
+            )
+            return redirect(url_for('fees.view_sponsor_invoice', invoice_id=invoice_id))
+        sponsor_id = _optional_int(request.args.get('sponsor_id'), 'sponsor_id')
+        year_id = _optional_int(request.args.get('year_id'), 'year_id')
+        term_id = _optional_int(request.args.get('term_id'), 'term_id')
+        sponsors = service.get_sponsors(active_only=False)
+        active_sponsors = service.get_sponsors()
+        years = class_service.get_all_academic_years()
+        terms = service.get_terms_for_academic_year(year_id) if year_id else service.get_recent_terms()
+        if sponsor_id is not None and sponsor_id not in {item['id'] for item in sponsors}:
+            abort(400)
+        if year_id is not None and year_id not in {item['id'] for item in years}:
+            abort(400)
+        if term_id is not None and term_id not in {item['id'] for item in terms}:
+            abort(400)
+        return render_template(
+            'manage_sponsor_invoices.html',
+            sponsors=sponsors,
+            active_sponsors=active_sponsors,
+            years=years,
+            terms=terms,
+            invoices=service.get_sponsor_invoices(sponsor_id, year_id, term_id),
+            selected_sponsor_id=sponsor_id,
+            selected_year_id=year_id,
+            selected_term_id=term_id,
+        )
+    except (ValueError, FeesError) as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('fees.manage_sponsor_invoices'))
+    finally:
+        connection.close()
+
+
+@fees_bp.route('/admin/fees/sponsors/invoices/<int:invoice_id>')
+@login_required
+@admin_required
+def view_sponsor_invoice(invoice_id):
+    connection = get_db_connection()
+    service = FeesService(connection)
+    try:
+        invoice = service.get_sponsor_invoice(invoice_id)
+        if not invoice:
+            abort(404)
+        return render_template('sponsor_invoice.html', invoice=invoice)
+    finally:
+        connection.close()
 
 
 @fees_bp.route('/admin/fees/voteheads/edit/<int:votehead_id>', methods=['POST'])
@@ -577,7 +849,8 @@ def edit_votehead(votehead_id):
             group_id=_optional_int(request.form.get('group_id'), 'group_id'),
             description=request.form.get('description', '').strip(),
             is_active=request.form.get('is_active') == '1',
-            code=request.form.get('code')
+            code=request.form.get('code'),
+            finance_account_id=_optional_int(request.form.get('finance_account_id'), 'finance_account_id'),
         )
         flash("Votehead updated successfully.", "success")
     except (ValueError, FeesError) as e:
@@ -903,7 +1176,7 @@ def manage_fee_structures():
             continue
 
         label = s['specific_class_name'] if s['class_id'] else s['class_group_code']
-        key = (s['academic_year_id'], label, s['student_category'], s.get('version_number', 1), s_status)
+        key = (s['academic_year_id'], label, s['student_category'], s.get('sponsor_id'), s.get('version_number', 1), s_status)
         if key not in grouped_structures:
             is_used = service.is_fee_structure_used_for_billing(s['id'])
             grouped_structures[key] = {
@@ -914,6 +1187,8 @@ def manage_fee_structures():
                 'class_id': s['class_id'],
                 'class_group_code': s['class_group_code'],
                 'student_category': s['student_category'],
+                'sponsor_id': s.get('sponsor_id'),
+                'sponsor_name': s.get('sponsor_name'),
                 'version_number': s.get('version_number', 1),
                 'status': s_status,
                 'approval_status': s.get('approval_status', 'APPROVED'),
@@ -965,6 +1240,14 @@ def api_assigned_students_for_structure(structure_id):
         return jsonify({'success': True, 'students': students, 'total_count': len(students)})
     except FeesError as exc:
         return jsonify({'success': False, 'message': str(exc)}), 400
+    except Exception:
+        current_app.logger.exception(
+            "Failed to load students for fee structure %s", structure_id
+        )
+        return jsonify({
+            'success': False,
+            'message': 'Unable to load students for this fee structure.',
+        }), 500
     finally:
         connection.close()
 
@@ -1033,6 +1316,8 @@ def edit_fee_structure(structure_id):
         'years': class_service.get_all_academic_years(),
         'classes': class_service.get_active_classes(),
         'student_groups': service.get_student_groups(),
+        'selected_sponsor_id': structure.get('sponsor_id'),
+        'sponsors': service.get_sponsors(),
         'voteheads': service.get_voteheads(),
         'edit_structure': structure,
         'selected_year_id': year_id,
@@ -1086,6 +1371,7 @@ def fee_structure_card():
     group_code = request.args.get('group_code')
     class_id = request.args.get('class_id')
     category = request.args.get('category', 'Day')
+    sponsor_id = request.args.get('sponsor_id')
 
     connection = get_db_connection()
     service = FeesService(connection)
@@ -1093,7 +1379,7 @@ def fee_structure_card():
     try:
         return render_template(
             'fee_structure_card.html',
-            **_build_fee_structure_card_context(service, class_service, year_id, group_code, class_id, category),
+            **_build_fee_structure_card_context(service, class_service, year_id, group_code, class_id, category, sponsor_id),
         )
     finally:
         connection.close()
@@ -1105,11 +1391,12 @@ def fee_structure_download():
     group_code = request.args.get('group_code')
     class_id = request.args.get('class_id')
     category = request.args.get('category', 'Day')
+    sponsor_id = request.args.get('sponsor_id')
     connection = get_db_connection()
     service = FeesService(connection)
     class_service = ClassManagementService(connection, school_id=service.school_id)
     try:
-        context = _build_fee_structure_card_context(service, class_service, year_id, group_code, class_id, category)
+        context = _build_fee_structure_card_context(service, class_service, year_id, group_code, class_id, category, sponsor_id)
         pdf = _render_fee_structure_pdf(
             render_template('fee_structure_card.html', **context, is_pdf=True),
             request.url_root,
@@ -1123,7 +1410,7 @@ def fee_structure_download():
         flash('Unable to export the fee structure card. Please try again later.', 'error')
         return redirect(url_for(
             'fees.fee_structure_card', year_id=year_id, group_code=group_code,
-            class_id=class_id, category=category,
+            class_id=class_id, category=category, sponsor_id=sponsor_id,
         ))
     finally:
         connection.close()
@@ -1148,7 +1435,7 @@ def fee_structures_overview():
     matrix = {}
     for r in rows:
         label = r['specific_class_name'] if r['class_id'] else r['class_group_code']
-        key = (label, r['student_category'], r['class_group_code'], r['class_id'])
+        key = (label, r['student_category'], r['class_group_code'], r['class_id'], r.get('sponsor_id'), r.get('sponsor_name'))
         if key not in matrix: matrix[key] = {tid: 0 for tid in term_ids}
         matrix[key][r['term_id']] = r['total_amount']
 
@@ -1238,9 +1525,14 @@ def create_yearly_fee_structure_route():
         try:
             year_id = _required_int(request.form.get('year_id'), 'year_id')
             class_id = _optional_int(request.form.get('class_id'), 'class_id')
+            sponsor_id = _optional_int(request.form.get('sponsor_id'), 'sponsor_id')
             voteheads = service.get_voteheads()
             term_amounts = {v['id']: {f't{t}': request.form.get(f"v_{v['id']}_t{t}", 0) for t in [1,2,3]} for v in voteheads}
-            service.create_yearly_fee_structure(year_id, class_id, request.form.get('group_code'), request.form.get('category'), term_amounts, session['userNo'])
+            service.create_yearly_fee_structure(
+                year_id, class_id, request.form.get('group_code'),
+                request.form.get('category'), term_amounts, session['userNo'],
+                sponsor_id=sponsor_id,
+            )
             flash("Yearly fee structure updated.", "success")
         except (ValueError, FeesError) as e: flash(str(e), "error")
         except Exception as e: flash(str(e), "error")
@@ -1252,6 +1544,8 @@ def create_yearly_fee_structure_route():
         'years': class_service.get_all_academic_years(),
         'classes': class_service.get_active_classes(),
         'student_groups': service.get_student_groups(),
+        'sponsors': service.get_sponsors(),
+        'selected_sponsor_id': None,
         'voteheads': service.get_voteheads()
     }
     connection.close()
@@ -2224,12 +2518,32 @@ def reallocate_fee_payment():
 def bulk_invoice():
     connection = get_db_connection(); service = FeesService(connection)
     class_service = ClassManagementService(connection, school_id=service.school_id)
+    classes = class_service.get_active_classes()
+    sponsors = service.get_sponsors()
+    categories = sorted(set(service.get_collection_categories()) | {
+        group['name'] for group in service.get_student_groups()
+    })
+    streams = sorted({
+        item['stream_code'] for item in classes if item.get('stream_code')
+    })
+    selected_sponsor_id = None
+    selected_category = None
+    selected_stream = None
     if request.method == 'POST':
         try:
             votehead_id = request.form.get('specific_votehead_id')
             amount = request.form.get('specific_amount')
             if bool(votehead_id) != bool(amount):
                 raise ValueError('Select both a votehead and amount for votehead-specific invoicing.')
+            selected_sponsor_id = _optional_int(
+                request.form.get('sponsor_id'), 'sponsor_id'
+            )
+            selected_category = (request.form.get('student_category') or '').strip() or None
+            selected_stream = (request.form.get('stream_code') or '').strip() or None
+            if selected_category and selected_category not in categories:
+                raise ValueError('Select a valid student category or group.')
+            if selected_stream and selected_stream not in streams:
+                raise ValueError('Select a valid stream.')
             count = service.bulk_invoice_classes(
                 _required_id_list(request.form.getlist('class_ids'), 'class'),
                 _required_int(request.form.get('year_id'), 'year_id'),
@@ -2237,13 +2551,27 @@ def bulk_invoice():
                 session['userNo'],
                 specific_votehead_id=_optional_int(votehead_id, 'specific_votehead_id'),
                 specific_amount=_parse_decimal(amount, 'specific_amount') if amount else None,
+                sponsor_id=selected_sponsor_id,
+                category=selected_category,
+                stream_code=selected_stream,
             )
             flash(f"Bulk invoicing complete. {count} students invoiced.", "success")
         except (ValueError, FeesError) as e: flash(str(e), "error")
         except Exception as e: flash(str(e), "error")
 
     terms = service.get_recent_terms()
-    context = {'years': class_service.get_all_academic_years(), 'terms': terms, 'classes': class_service.get_active_classes(), 'voteheads': service.get_voteheads()}
+    context = {
+        'years': class_service.get_all_academic_years(),
+        'terms': terms,
+        'classes': classes,
+        'voteheads': service.get_voteheads(),
+        'sponsors': sponsors,
+        'categories': categories,
+        'streams': streams,
+        'selected_sponsor_id': selected_sponsor_id,
+        'selected_category': selected_category,
+        'selected_stream': selected_stream,
+    }
     connection.close()
     return render_template('bulk_invoice.html', **context)
 

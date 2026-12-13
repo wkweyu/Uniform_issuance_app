@@ -89,6 +89,37 @@ def school_profile():
                 website = request.form.get('website', '').strip()
                 motto = request.form.get('motto', '').strip()
                 currency = request.form.get('currency', 'KES').strip()
+                payment_details = {
+                    'bank_name': request.form.get('bank_name', '').strip(),
+                    'bank_branch': request.form.get('bank_branch', '').strip(),
+                    'bank_account_name': request.form.get('bank_account_name', '').strip(),
+                    'bank_account_number': request.form.get('bank_account_number', '').strip(),
+                    'paybill_number': request.form.get('paybill_number', '').strip(),
+                    'paybill_account': request.form.get('paybill_account', '').strip(),
+                    'payment_instructions': request.form.get('payment_instructions', '').strip(),
+                }
+                payment_field_limits = {
+                    'bank_name': 100,
+                    'bank_branch': 100,
+                    'bank_account_name': 150,
+                    'bank_account_number': 50,
+                    'paybill_number': 50,
+                    'paybill_account': 100,
+                    'payment_instructions': 4000,
+                }
+                too_long_field = next(
+                    (
+                        field for field, value in payment_details.items()
+                        if len(value) > payment_field_limits[field]
+                    ),
+                    None,
+                )
+                if too_long_field:
+                    flash(
+                        f"{too_long_field.replace('_', ' ').capitalize()} is too long.",
+                        'error',
+                    )
+                    return redirect(url_for('auth.school_profile'))
 
                 logo_path = settings.get('logo') or ''
 
@@ -117,8 +148,18 @@ def school_profile():
 
                 cursor.execute(
                     "UPDATE school_settings SET school_name=%s, address=%s, phone=%s, "
-                    "email=%s, website=%s, logo=%s, currency=%s WHERE school_id=%s",
-                    (school_name, address, phone, email, website, logo_path, currency, school_id))
+                    "email=%s, website=%s, logo=%s, currency=%s, bank_name=%s, "
+                    "bank_branch=%s, bank_account_name=%s, bank_account_number=%s, "
+                    "paybill_number=%s, paybill_account=%s, payment_instructions=%s "
+                    "WHERE school_id=%s",
+                    (
+                        school_name, address, phone, email, website, logo_path, currency,
+                        payment_details['bank_name'], payment_details['bank_branch'],
+                        payment_details['bank_account_name'], payment_details['bank_account_number'],
+                        payment_details['paybill_number'], payment_details['paybill_account'],
+                        payment_details['payment_instructions'], school_id,
+                    ),
+                )
                 # Also update schools.name for session consistency
                 cursor.execute("UPDATE schools SET name=%s WHERE id=%s", (school_name, school_id))
                 connection.commit()

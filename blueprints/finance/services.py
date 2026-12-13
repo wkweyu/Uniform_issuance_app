@@ -119,16 +119,43 @@ class FinanceService:
 
     def create_account(self, code: str, name: str, type: str, parent_id: Optional[int] = None) -> int:
         """Create a new COA account."""
+        code = (code or '').strip()
+        name = (name or '').strip()
+        account_type = (type or '').strip().upper()
+        if not code or len(code) > 20:
+            raise FinanceError("Account code is required and must be at most 20 characters.")
+        if not name or len(name) > 100:
+            raise FinanceError("Account name is required and must be at most 100 characters.")
+        if account_type not in {'ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'}:
+            raise FinanceError("Select a valid account type.")
+
         try:
             if parent_id:
-                self._assert_account_belongs_to_school(parent_id)
+                self.cursor.execute(
+                    "SELECT id, type, parent_id FROM finance_accounts WHERE id = %s AND school_id = %s LIMIT 1",
+                    (parent_id, self.school_id),
+                )
+                parent = self.cursor.fetchone()
+                if not parent:
+                    raise FinanceError("Selected parent account does not belong to the active school.")
+                if parent.get('parent_id') is not None:
+                    raise FinanceError("Subaccounts can only be created under a main account.")
+                if parent['type'] != account_type:
+                    raise FinanceError("Subaccount type must match its parent account.")
             self.cursor.execute(
                 "INSERT INTO finance_accounts (code, name, type, parent_id, school_id) VALUES (%s, %s, %s, %s, %s)",
-                (code, name, type, parent_id, self.school_id)
+                (code, name, account_type, parent_id, self.school_id)
             )
             self.connection.commit()
             return self.cursor.lastrowid
+        except FinanceError:
+            self.connection.rollback()
+            raise
+        except pymysql.IntegrityError:
+            self.connection.rollback()
+            raise FinanceError(f"Account code '{code}' is already in use.")
         except Exception as e:
+            self.connection.rollback()
             raise FinanceError(f"Failed to create account: {str(e)}")
 
     def get_payment_mode_receiving_accounts(self) -> List[Dict]:

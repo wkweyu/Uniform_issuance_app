@@ -53,7 +53,7 @@
         <div class="lg:col-span-1 space-y-6">
             <div class="flex items-center justify-between">
                 <h2 class="text-xl font-bold text-gray-800">Chart of Accounts</h2>
-                <button class="text-blue-600 text-sm font-bold hover:underline">+ Add Account</button>
+                <button type="button" onclick="document.getElementById('addAccountModal').classList.remove('hidden')" class="text-blue-600 text-sm font-bold hover:underline">+ Add Account</button>
             </div>
             <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
                 <div class="divide-y divide-gray-50 max-h-[500px] overflow-y-auto">
@@ -68,6 +68,51 @@
                     </div>
                     {% endfor %}
                 </div>
+            </div>
+        </div>
+
+        <div id="addAccountModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-gray-900 bg-opacity-50 p-4">
+            <div class="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
+                <div class="mb-5 flex items-center justify-between">
+                    <h3 class="text-lg font-bold text-gray-800">Add Chart of Accounts Entry</h3>
+                    <button type="button" onclick="document.getElementById('addAccountModal').classList.add('hidden')" class="text-2xl text-gray-400 hover:text-gray-700" aria-label="Close">&times;</button>
+                </div>
+                <form action="{{ url_for('finance.create_finance_account') }}" method="POST" class="space-y-4">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div>
+                            <label for="account_code" class="mb-1 block text-sm font-semibold text-gray-700">Account code</label>
+                            <input id="account_code" name="code" maxlength="20" required class="w-full rounded border px-3 py-2">
+                        </div>
+                        <div>
+                            <label for="account_type" class="mb-1 block text-sm font-semibold text-gray-700">Account type</label>
+                            <select id="account_type" name="type" required class="w-full rounded border px-3 py-2">
+                                <option value="">Select type</option>
+                                {% for account_type in ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'] %}
+                                <option value="{{ account_type }}">{{ account_type }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                    <div>
+                        <label for="account_name" class="mb-1 block text-sm font-semibold text-gray-700">Account name</label>
+                        <input id="account_name" name="name" maxlength="100" required class="w-full rounded border px-3 py-2">
+                    </div>
+                    <div>
+                        <label for="parent_account_id" class="mb-1 block text-sm font-semibold text-gray-700">Parent account</label>
+                        <select id="parent_account_id" name="parent_id" class="w-full rounded border px-3 py-2">
+                            <option value="">Main account</option>
+                            {% for account in accounts if not account.parent_id %}
+                            <option value="{{ account.id }}">{{ account.code }} - {{ account.name }} ({{ account.type }})</option>
+                            {% endfor %}
+                        </select>
+                        <p class="mt-1 text-xs text-gray-500">Choose a parent to create a subaccount. Its type must match.</p>
+                    </div>
+                    <div class="flex justify-end gap-3 pt-2">
+                        <button type="button" onclick="document.getElementById('addAccountModal').classList.add('hidden')" class="rounded bg-gray-100 px-4 py-2 font-semibold text-gray-700">Cancel</button>
+                        <button type="submit" class="rounded bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">Create account</button>
+                    </div>
+                </form>
             </div>
         </div>
 
