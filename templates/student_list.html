@@ -3,13 +3,30 @@
 {% block title %}Student Directory - School Management System{% endblock %}
 
 {% block content %}
+{% macro display_student_date(value) -%}
+    {% if value is none or value == '' %}
+        Not recorded
+    {% elif value.strftime is defined %}
+        {{ value.strftime('%d %b %Y') }}
+    {% else %}
+        {% set raw_date = value|string %}
+        {% if raw_date|length >= 10 and raw_date[4:5] == '-' and raw_date[7:8] == '-' %}
+            {% set date_parts = raw_date[:10].split('-') %}
+            {% set month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] %}
+            {% if date_parts[1]|int >= 1 and date_parts[1]|int <= 12 %}
+                {{ date_parts[2] }} {{ month_names[date_parts[1]|int - 1] }} {{ date_parts[0] }}
+            {% else %}
+                {{ raw_date }}
+            {% endif %}
+        {% else %}
+            {{ raw_date }}
+        {% endif %}
+    {% endif %}
+{%- endmacro %}
 <style>
     /* Enterprise Grade Table Styles */
     .table-responsive-container {
-        max-height: calc(100vh - 280px);
-        min-height: 400px;
-        overflow-y: auto;
-        overflow-x: auto;
+        overflow: visible;
         border: 1px solid #e2e8f0;
         border-radius: 0.75rem;
         background-color: #ffffff;
@@ -87,39 +104,40 @@
     }
 </style>
 
-<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+<div class="student-page">
     <!-- Header Section -->
-    <div class="print-hide flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+    <div class="student-page-header print-hide">
         <div>
-            <h1 class="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">🎓 Student Directory</h1>
-            <p class="text-sm text-gray-500 mt-1">Enterprise student records management, search, and statutory reporting.</p>
+            <h1 class="student-page-title"><i class="fas fa-user-graduate mr-2 text-blue-700" aria-hidden="true"></i>Student Directory</h1>
+            <p class="student-page-description">Search, review, and manage enrolled students.</p>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="student-toolbar">
             <a href="{{ url_for('students.admit_student') }}"
-               class="inline-flex items-center px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 active:bg-blue-800 transition font-semibold shadow-sm text-sm">
-               <i class="fas fa-user-plus mr-2"></i> Admit Student
+               class="student-btn student-btn--primary">
+               <i class="fas fa-user-plus" aria-hidden="true"></i> Admit Student
             </a>
             <a href="{{ url_for('students.admission_book') }}"
-               class="inline-flex items-center px-4 py-2.5 bg-purple-600 text-white rounded-xl hover:bg-purple-700 transition font-semibold shadow-sm text-sm">
-               <i class="fas fa-book-open mr-2"></i> Admission Book
+               class="student-btn student-btn--secondary">
+               <i class="fas fa-book-open" aria-hidden="true"></i> Admission Book
             </a>
             <a href="{{ url_for('students.parents_list') }}"
-               class="inline-flex items-center px-4 py-2.5 bg-purple-600 text-white rounded-xl hover:bg-purple-700 transition font-semibold shadow-sm text-sm">
-               <i class="fas fa-address-book mr-2"></i> Parent-book
+               class="student-btn student-btn--secondary">
+               <i class="fas fa-address-book" aria-hidden="true"></i> Parents &amp; Guardians
             </a>
             <a href="{{ url_for('students.bulk_admit_students') }}"
-               class="inline-flex items-center px-4 py-2.5 bg-gray-100 border border-gray-200 text-gray-700 rounded-xl hover:bg-gray-200 transition font-semibold text-sm">
-               <i class="fas fa-file-import mr-2"></i> Bulk Import
+               class="student-btn student-btn--secondary">
+               <i class="fas fa-file-import" aria-hidden="true"></i> Bulk Import
             </a>
-            <button onclick="window.print()" class="inline-flex items-center px-4 py-2.5 bg-gray-100 border border-gray-200 text-gray-700 rounded-xl hover:bg-gray-200 transition font-semibold text-sm">
-                <i class="fas fa-print mr-2"></i> Print List
+            <button type="button" onclick="window.print()" class="student-btn student-btn--secondary">
+                <i class="fas fa-print" aria-hidden="true"></i> Print List
             </button>
         </div>
     </div>
 
     <!-- Search & Quick Filters Toolbar -->
-    <div class="print-hide bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-6">
+    <div class="student-card print-hide mb-5">
         <form method="GET" action="{{ url_for('students.students_list') }}" class="space-y-3">
+            <div class="student-card__body space-y-3">
             <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
                 <!-- Text Search -->
                 <div class="md:col-span-5 relative">
@@ -128,12 +146,13 @@
                     </div>
                     <input type="text" name="q" id="searchInput" value="{{ q or '' }}"
                            placeholder="Search by Admission No, Student Name..."
-                           class="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-300 rounded-lg text-sm text-gray-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:bg-white transition">
+                           aria-label="Search students by admission number or name"
+                           class="student-control w-full pl-10 pr-4 bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:bg-white transition">
                 </div>
 
                 <!-- Class Filter -->
                 <div class="md:col-span-3">
-                    <select name="class_filter" id="classFilter" onchange="this.form.submit()" class="w-full py-2.5 px-3 bg-gray-50 border border-gray-300 rounded-lg text-sm text-gray-900 focus:ring-2 focus:ring-blue-500">
+                    <select name="class_filter" id="classFilter" aria-label="Filter by class or stream" onchange="this.form.submit()" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Classes / Streams</option>
                         {% if classes %}
                             {% for c in classes %}
@@ -146,7 +165,7 @@
 
                 <!-- Status Filter -->
                 <div class="md:col-span-2">
-                    <select name="status" onchange="this.form.submit()" class="w-full py-2.5 px-3 bg-gray-50 border border-gray-300 rounded-lg text-sm text-gray-900 focus:ring-2 focus:ring-blue-500">
+                    <select name="status" aria-label="Filter by student status" onchange="this.form.submit()" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Statuses</option>
                         <option value="Active" {% if status_filter == 'Active' %}selected{% endif %}>Active</option>
                         <option value="Blocked" {% if status_filter == 'Blocked' %}selected{% endif %}>Blocked</option>
@@ -155,7 +174,7 @@
 
                 <!-- Transport Route Filter -->
                 <div class="md:col-span-2">
-                    <select name="route_id" onchange="this.form.submit()" class="w-full py-2.5 px-3 bg-gray-50 border border-gray-300 rounded-lg text-sm text-gray-900 focus:ring-2 focus:ring-blue-500">
+                    <select name="route_id" aria-label="Filter by transport route" onchange="this.form.submit()" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Routes</option>
                         {% if routes %}
                             {% for r in routes %}
@@ -166,25 +185,26 @@
                 </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-1 border-t border-gray-100">
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-3 border-t border-gray-100">
                 <!-- Admission Date Range -->
-                <div class="md:col-span-4 flex items-center gap-2">
+                <div class="md:col-span-5 flex flex-col sm:flex-row sm:items-center gap-2">
                     <span class="text-xs font-bold text-gray-500 uppercase whitespace-nowrap">Adm Date:</span>
-                    <input type="date" name="start_date" value="{{ start_date or '' }}" class="w-full py-1.5 px-2 bg-gray-50 border border-gray-300 rounded-lg text-xs text-gray-900">
+                    <input type="date" name="start_date" aria-label="Admission date from" value="{{ start_date or '' }}" class="student-control w-full bg-gray-50">
                     <span class="text-xs text-gray-400">to</span>
-                    <input type="date" name="end_date" value="{{ end_date or '' }}" class="w-full py-1.5 px-2 bg-gray-50 border border-gray-300 rounded-lg text-xs text-gray-900">
+                    <input type="date" name="end_date" aria-label="Admission date to" value="{{ end_date or '' }}" class="student-control w-full bg-gray-50">
                 </div>
 
-                <div class="md:col-span-8 flex justify-end gap-2">
-                    <button type="submit" class="px-6 py-2 bg-gray-900 text-white font-semibold text-xs rounded-lg hover:bg-black transition shadow-sm">
+                <div class="md:col-span-7 flex flex-wrap justify-end gap-2">
+                    <button type="submit" class="student-btn student-btn--primary">
                         Filter Results
                     </button>
                     {% if q or selected_class or status_filter or selected_route_id or start_date or end_date %}
-                    <a href="{{ url_for('students.students_list') }}" class="px-4 py-2 bg-gray-100 text-gray-700 font-semibold text-xs rounded-lg hover:bg-gray-200 transition text-center">
+                    <a href="{{ url_for('students.students_list') }}" class="student-btn student-btn--secondary">
                         Reset Filters
                     </a>
                     {% endif %}
                 </div>
+            </div>
             </div>
         </form>
     </div>
@@ -195,7 +215,7 @@
             <div>
                 <h1 class="text-xl font-bold uppercase text-blue-900 tracking-wide">SCHOOL MANAGEMENT SYSTEM</h1>
                 <h2 class="text-base font-semibold text-gray-800 mt-1">OFFICIAL STUDENT DIRECTORY REPORT</h2>
-                <p class="text-xs text-gray-600">Generated on: {{ now.strftime('%Y-%m-%d %H:%M') if now is defined and now and now.strftime is defined else '' }}</p>
+                <p class="text-xs text-gray-600">Generated on: {{ now.strftime('%d %b %Y %H:%M') if now is defined and now and now.strftime is defined else '' }}</p>
             </div>
             <div class="text-right text-xs text-gray-600">
                 <p>CONFIDENTIAL STUDENT RECORDS</p>
@@ -205,37 +225,38 @@
     </div>
 
     <!-- Interactive Table Container -->
-    <div class="table-responsive-container">
-        <table class="w-full text-left border-collapse" id="studentsTable">
+    <div class="table-responsive-container student-table-wrap">
+        <table class="w-full text-left border-collapse student-table" id="studentsTable">
+            <caption class="sr-only">Student directory records</caption>
             <thead class="sticky-header">
                 <tr>
-                    <th class="col-checkbox w-10 px-4 py-3 text-center print-hide">
-                        <input type="checkbox" id="selectAll" onclick="toggleSelectAll(this)" class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-4 w-4">
+                    <th scope="col" class="col-checkbox w-10 px-4 py-3 text-center print-hide">
+                        <input type="checkbox" id="selectAll" aria-label="Select all students" onclick="toggleSelectAll(this)" class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-4 w-4">
                     </th>
-                    <th class="px-4 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider">Adm No</th>
-                    <th class="px-4 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider">Student Name</th>
-                    <th class="px-4 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider">Gender</th>
-                    <th class="px-4 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider">Class / Stream</th>
-                    <th class="px-4 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider">Route</th>
-                    <th class="px-4 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider text-center">Date Adm</th>
-                    <th class="px-4 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider text-center">Status</th>
-                    <th class="col-action px-4 py-3.5 text-xs font-bold text-gray-600 uppercase tracking-wider text-right print-hide">Actions</th>
+                    <th scope="col">Adm No</th>
+                    <th scope="col">Student Name</th>
+                    <th scope="col">Gender</th>
+                    <th scope="col">Class / Stream</th>
+                    <th scope="col">Route</th>
+                    <th scope="col" class="text-center">Date Adm</th>
+                    <th scope="col" class="text-center">Status</th>
+                    <th scope="col" class="col-action text-right print-hide">Actions</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-gray-100 bg-white">
                 {% for s in students %}
                 <tr class="student-row hover:bg-slate-50 transition" data-class="{{ s.class_name or '' }}" data-gender="{{ s.Gender or '' }}">
-                    <td class="col-checkbox px-4 py-3.5 text-center print-hide">
-                        <input type="checkbox" value="{{ s.AdmNo }}" onchange="updateBulkToolbar()" class="student-select rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-4 w-4">
+                    <td data-label="Select" class="col-checkbox px-4 py-3.5 text-center print-hide">
+                        <input type="checkbox" value="{{ s.AdmNo }}" aria-label="Select {{ s.FName }} {{ s.SName or s.LName or '' }}" onchange="updateBulkToolbar()" class="student-select rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-4 w-4">
                     </td>
-                    <td class="px-4 py-3.5 font-mono text-xs font-bold text-blue-700">#{{ s.AdmNo }}</td>
-                    <td class="px-4 py-3.5">
+                    <td data-label="Admission No" class="px-4 py-3.5 font-mono text-xs font-bold text-blue-700">#{{ s.AdmNo }}</td>
+                    <td data-label="Student Name" class="px-4 py-3.5">
                         <a href="{{ url_for('students.student_profile', admno=s.AdmNo) }}" class="font-bold text-gray-900 hover:text-blue-600 hover:underline transition print:no-underline">
                             {{ s.FName }} {% if s.MName %}{{ s.MName }} {% endif %}{{ s.LName or s.SName or '' }}
                         </a>
                     </td>
-                    <td class="px-4 py-3.5 text-xs text-gray-600 font-medium">{{ s.Gender or '-' }}</td>
-                    <td class="px-4 py-3.5 text-xs font-semibold text-gray-800">
+                    <td data-label="Gender" class="px-4 py-3.5 text-xs text-gray-600 font-medium">{{ s.Gender or 'Not recorded' }}</td>
+                    <td data-label="Class / Stream" class="px-4 py-3.5 text-xs font-semibold text-gray-800">
                         {% if s.class_name %}
                             <span class="inline-flex items-center px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200">
                                 {{ s.class_name }}
@@ -244,39 +265,39 @@
                             <span class="text-gray-400 italic">Unassigned</span>
                         {% endif %}
                     </td>
-                    <td class="px-4 py-3.5 text-xs font-semibold">
+                    <td data-label="Transport Route" class="px-4 py-3.5 text-xs font-semibold">
                         {% if s.route_name %}
                             <span class="inline-flex items-center px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200">
                                 <i class="fas fa-bus mr-1 text-purple-500"></i> {{ s.route_name }}
                             </span>
                         {% else %}
-                            <span class="text-gray-300">—</span>
+                            <span class="text-gray-500">No transport route</span>
                         {% endif %}
                     </td>
-                    <td class="px-4 py-3.5 text-center text-xs font-mono text-gray-600">
-                        {{ s.Date_Adm.strftime('%Y-%m-%d') if s.Date_Adm and s.Date_Adm.strftime is defined else (s.Date_Adm or '-') }}
+                    <td data-label="Admission Date" class="px-4 py-3.5 text-center text-xs font-mono text-gray-600">
+                        {{ display_student_date(s.Date_Adm) }}
                     </td>
-                    <td class="px-4 py-3.5 text-center">
+                    <td data-label="Status" class="px-4 py-3.5 text-center">
                         {% if s.blocked == 'YES' or s.Status == 'YES' %}
-                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-800 print:text-black">
+                            <span class="student-badge student-badge--danger print:text-black">
                                 <span class="w-1.5 h-1.5 rounded-full bg-red-500 mr-1.5 print-hide"></span>
                                 Blocked
                             </span>
                         {% else %}
-                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 print:text-black">
+                            <span class="student-badge student-badge--success print:text-black">
                                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5 print-hide"></span>
                                 Active
                             </span>
                         {% endif %}
                     </td>
-                    <td class="col-action px-4 py-3.5 text-right print-hide">
+                    <td data-label="Actions" class="col-action px-4 py-3.5 text-right print-hide">
                         <div class="inline-flex items-center space-x-2">
                             <a href="{{ url_for('students.student_profile', admno=s.AdmNo) }}"
-                               class="px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition">
+                               class="student-btn student-btn--secondary student-btn--compact">
                                 Profile
                             </a>
                             <a href="{{ url_for('students.edit_student', admno=s.AdmNo) }}"
-                               class="p-1 text-gray-500 hover:text-gray-800 transition" title="Edit Student">
+                               class="student-btn student-btn--secondary student-btn--compact" title="Edit Student" aria-label="Edit {{ s.FName }} {{ s.SName or s.LName or '' }}">
                                 <i class="fas fa-edit text-xs"></i>
                             </a>
                         </div>
@@ -285,11 +306,11 @@
                 {% else %}
                 <tr>
                     <td colspan="9" class="px-6 py-16 text-center">
-                        <div class="max-w-xs mx-auto text-center">
+                        <div class="student-empty-state max-w-xs mx-auto">
                             <i class="fas fa-user-slash text-4xl text-gray-300 mb-3"></i>
                             <p class="font-bold text-gray-700">No student records found</p>
                             <p class="text-xs text-gray-400 mt-1">Try resetting your search query or admit new learners into the system.</p>
-                            <a href="{{ url_for('students.admit_student') }}" class="inline-block mt-4 px-4 py-2 bg-blue-600 text-white font-semibold text-xs rounded-lg hover:bg-blue-700 transition">
+                            <a href="{{ url_for('students.admit_student') }}" class="student-btn student-btn--primary mt-4">
                                 Admit First Student
                             </a>
                         </div>
@@ -302,12 +323,12 @@
 
     <!-- Table Footer / Count Bar -->
     <div class="print-hide mt-3 px-4 py-2.5 bg-white border border-gray-200 rounded-xl text-xs text-gray-500 flex justify-between items-center shadow-sm">
-        <span>Showing <strong id="visibleCount" class="text-gray-900">{{ students|length }}</strong> of <strong class="text-gray-900">{{ students|length }}</strong> total students</span>
-        <span>Use checkboxes for bulk operations</span>
+        <span>Students in results: <strong id="visibleCount" class="text-gray-900">{{ students|length }}</strong></span>
+        <span>Select records to use the available print action</span>
     </div>
 
     <!-- Floating Bulk Actions Toolbar -->
-    <div id="bulkActionToolbar" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-6 py-3.5 rounded-2xl shadow-2xl z-50 hidden items-center space-x-6 border border-gray-700 animate-bounce-short">
+    <div id="bulkActionToolbar" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-5 py-3 z-50 hidden items-center space-x-4 border border-gray-700 rounded-xl shadow-lg" role="region" aria-label="Selected student actions">
         <div class="flex items-center space-x-2">
             <span class="bg-blue-600 text-white font-bold text-xs px-2.5 py-1 rounded-full" id="selectedCount">0</span>
             <span class="text-sm font-medium">Students Selected</span>

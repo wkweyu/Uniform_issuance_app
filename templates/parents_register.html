@@ -3,6 +3,15 @@
 {% block title %}Parents & Guardians Register - School Management System{% endblock %}
 
 {% block content %}
+{% macro display_register_date(value) -%}
+    {% if value and value|length >= 10 and value[4:5] == '-' and value[7:8] == '-' %}
+        {% set date_parts = value[:10].split('-') %}
+        {% set month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] %}
+        {% if date_parts[1]|int >= 1 and date_parts[1]|int <= 12 %}
+            {{ date_parts[2] }} {{ month_names[date_parts[1]|int - 1] }} {{ date_parts[0] }}
+        {% else %}{{ value }}{% endif %}
+    {% else %}{{ value }}{% endif %}
+{%- endmacro %}
 <style>
     /* Enterprise Grade Custom Enhancements */
     .parents-table-container {
@@ -10,7 +19,7 @@
         border-radius: 0.75rem;
         background-color: #ffffff;
         box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
-        overflow: hidden;
+        overflow: visible;
     }
 
     .parents-table th {
@@ -38,7 +47,7 @@
 
     .child-badge {
         display: inline-flex;
-        items-center: center;
+        align-items: center;
         background-color: #eff6ff;
         color: #1d4ed8;
         border: 1px solid #bfdbfe;
@@ -137,32 +146,29 @@
     }
 </style>
 
-<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+<div class="student-page">
     <!-- Web Action Header -->
-    <div class="print-hide flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+    <div class="student-page-header print-hide">
         <div class="flex items-center space-x-3">
-            <a href="{{ url_for('students.students_list') }}"
-               class="p-2.5 bg-white border border-gray-200 text-gray-600 rounded-xl hover:bg-gray-50 hover:text-blue-600 transition shadow-sm"
-               title="Back to Students Directory">
-               <i class="fas fa-arrow-left text-lg"></i>
+            <a href="{{ url_for('students.students_list') }}" class="student-btn student-btn--secondary" title="Back to Students Directory">
+               <i class="fas fa-arrow-left" aria-hidden="true"></i> Students
             </a>
             <div>
-                <h1 class="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">Parents & Guardians Register</h1>
-                <p class="text-sm text-gray-500 mt-0.5">Directory of registered parents and linked student dependents</p>
+                <h1 class="student-page-title">Parents &amp; Guardians Register</h1>
+                <p class="student-page-description">Directory of registered guardians and linked students.</p>
             </div>
         </div>
-        <div class="flex items-center space-x-3">
-            <button onclick="window.print()"
-                    class="inline-flex items-center px-4 py-2.5 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 active:bg-blue-800 transition shadow-sm text-sm">
-                <i class="fas fa-print mr-2"></i> Print Register
+        <div class="student-toolbar">
+            <button type="button" onclick="window.print()" class="student-btn student-btn--primary">
+                <i class="fas fa-print" aria-hidden="true"></i> Print Register
             </button>
         </div>
     </div>
 
     <!-- Search Toolbar & Filtering -->
-    <div class="print-hide bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-6">
-        <form method="GET" action="{{ url_for('students.parents_list') }}" class="flex flex-col lg:flex-row gap-3 items-end">
-            <div class="relative flex-grow w-full">
+    <div class="student-card print-hide mb-5">
+        <form method="GET" action="{{ url_for('students.parents_list') }}" class="student-card__body grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+            <div class="relative flex-grow w-full lg:col-span-5">
                 <label class="block text-xs font-semibold text-gray-500 mb-1">Search Keyword</label>
                 <div class="relative">
                     <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
@@ -170,28 +176,29 @@
                     </div>
                     <input type="text" name="q" value="{{ q or '' }}"
                            placeholder="Parent Name, Student Name, Phone, ID..."
-                           class="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm text-gray-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:bg-white transition">
+                           aria-label="Search parents, guardians, or linked students"
+                           class="student-control w-full pl-9 pr-3 bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
                 </div>
             </div>
 
-            <div class="w-full lg:w-44">
+            <div class="w-full lg:col-span-2">
                 <label class="block text-xs font-semibold text-gray-500 mb-1">Registered From</label>
-                <input type="date" name="start_date" value="{{ start_date or '' }}"
-                       class="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm text-gray-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:bg-white transition">
+                <input type="date" name="start_date" aria-label="Registration date from" value="{{ start_date or '' }}"
+                       class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
             </div>
 
-            <div class="w-full lg:w-44">
+            <div class="w-full lg:col-span-2">
                 <label class="block text-xs font-semibold text-gray-500 mb-1">Registered To</label>
-                <input type="date" name="end_date" value="{{ end_date or '' }}"
-                       class="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm text-gray-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:bg-white transition">
+                <input type="date" name="end_date" aria-label="Registration date to" value="{{ end_date or '' }}"
+                       class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
             </div>
 
-            <div class="flex gap-2 w-full lg:w-auto">
-                <button type="submit" class="px-5 py-2 bg-gray-900 text-white text-sm font-semibold rounded-lg hover:bg-black transition shadow-sm flex-1 lg:flex-none">
+            <div class="student-toolbar w-full lg:col-span-3">
+                <button type="submit" class="student-btn student-btn--primary">
                     Filter
                 </button>
                 {% if q or start_date or end_date %}
-                <a href="{{ url_for('students.parents_list') }}" class="px-4 py-2 bg-gray-100 text-gray-700 text-sm font-semibold rounded-lg hover:bg-gray-200 transition text-center flex-1 lg:flex-none">
+                <a href="{{ url_for('students.parents_list') }}" class="student-btn student-btn--secondary">
                     Reset
                 </a>
                 {% endif %}
@@ -209,11 +216,11 @@
                 <p class="text-xs text-gray-700 font-medium mt-1">
                     Filters Applied:
                     {% if q %}Keyword: "{{ q }}" {% endif %}
-                    {% if start_date %}From: {{ start_date }} {% endif %}
-                    {% if end_date %}To: {{ end_date }} {% endif %}
+                    {% if start_date %}From: {{ display_register_date(start_date) }} {% endif %}
+                    {% if end_date %}To: {{ display_register_date(end_date) }} {% endif %}
                 </p>
                 {% endif %}
-                <p class="text-xs text-gray-600 mt-0.5">Generated on: {{ now.strftime('%Y-%m-%d %H:%M') if now is defined and now and now.strftime is defined else '' }}</p>
+                <p class="text-xs text-gray-600 mt-0.5">Generated on: {{ now.strftime('%d %b %Y %H:%M') if now is defined and now and now.strftime is defined else '' }}</p>
             </div>
             <div class="text-right text-xs text-gray-600">
                 <p class="font-bold text-gray-800">CONFIDENTIAL & PROPRIETARY</p>
@@ -223,11 +230,12 @@
     </div>
 
     <!-- Table Container -->
-    <div class="parents-table-container">
-        <div class="overflow-x-auto">
-            <table class="parents-table w-full text-left border-collapse">
+    <div class="parents-table-container student-card">
+        <div>
+            <table class="parents-table student-table w-full text-left border-collapse">
+                <caption class="sr-only">Parents and guardians register</caption>
                 <thead>
-                    <tr>
+                    <tr class="student-row">
                         <th style="width: 4%;" class="text-center">#</th>
                         <th style="width: 22%;">Parent / Guardian Name</th>
                         <th style="width: 14%;">Primary Phone</th>
@@ -240,31 +248,31 @@
                 <tbody>
                     {% for p in parents %}
                     <tr>
-                        <td class="text-center font-medium text-gray-400 text-xs">{{ loop.index }}</td>
-                        <td class="font-bold text-gray-900">
-                            {{ p.pName }}
+                        <td data-label="#" class="text-center font-medium text-gray-400 text-xs">{{ loop.index }}</td>
+                        <td data-label="Parent / Guardian" class="font-bold text-gray-900">
+                            {% if p.pName is none or p.pName in ('', '-') %}Not recorded{% else %}{{ p.pName }}{% endif %}
                         </td>
-                        <td class="font-mono text-xs font-semibold text-gray-700">
+                        <td data-label="Primary Phone" class="font-mono text-xs font-semibold text-gray-700">
                             {% if p.phone1 and p.phone1 != '-' %}
                                 <a href="tel:{{ p.phone1 }}" class="hover:underline text-blue-600 print:text-black">{{ p.phone1 }}</a>
                             {% else %}
-                                <span class="text-gray-400">-</span>
+                                <span class="text-gray-500">Not recorded</span>
                             {% endif %}
                         </td>
-                        <td class="font-mono text-xs text-gray-700">
-                            {{ p.nationalID }}
+                        <td data-label="National ID" class="font-mono text-xs text-gray-700">
+                            {% if p.nationalID is none or p.nationalID in ('', '-') %}Not recorded{% else %}{{ p.nationalID }}{% endif %}
                         </td>
-                        <td class="text-xs text-gray-600">
+                        <td data-label="Email" class="text-xs text-gray-600">
                             {% if p.email and p.email != '-' %}
                                 <a href="mailto:{{ p.email }}" class="hover:underline text-blue-600 print:text-black">{{ p.email }}</a>
                             {% else %}
-                                <span class="text-gray-400">-</span>
+                                <span class="text-gray-500">Not recorded</span>
                             {% endif %}
                         </td>
-                        <td class="text-xs text-gray-600">
-                            {{ p.hometown }}
+                        <td data-label="Residency" class="text-xs text-gray-600">
+                            {% if p.hometown is none or p.hometown in ('', '-') %}Not recorded{% else %}{{ p.hometown }}{% endif %}
                         </td>
-                        <td>
+                        <td data-label="Enrolled Children">
                             {% if p.children %}
                                 <div class="flex flex-wrap gap-1">
                                     {% for child in p.children %}
