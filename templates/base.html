@@ -62,8 +62,9 @@
 
 {% set is_platform_request = request.blueprint == 'platform' %}
 {% set is_platform_login = is_platform_request and (request.endpoint == 'platform.login' or 'login' in request.path) %}
+{% set is_school_login = request.endpoint == 'auth.login' %}
 
-<body class="{% if is_platform_request %}platform-shell min-h-screen text-slate-800{% else %}bg-gray-50 min-h-screen text-gray-800{% endif %}">
+<body class="{% if is_platform_request %}platform-shell min-h-screen text-slate-800{% elif is_school_login %}min-h-screen text-gray-800{% else %}bg-gray-50 min-h-screen text-gray-800{% endif %}">
 
     {% if is_platform_request %}
         <!-- Platform Layout -->
@@ -203,6 +204,7 @@
         </div>
     {% else %}
         <!-- School App Layout (Legacy) -->
+        {% if not is_school_login %}
         <header class="bg-blue-800 text-white shadow no-print">
             <div class="max-w-7xl mx-auto px-4">
                 <div class="flex justify-between items-center py-3">
@@ -264,12 +266,13 @@
                 </nav>
             </div>
         </header>
+        {% endif %}
 
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
-                <div class="container mx-auto px-4 mt-6">
+                <div class="{% if is_school_login %}school-login-flash{% else %}container mx-auto px-4 mt-6{% endif %}">
                     {% for category, message in messages %}
-                        <div class="{{ 'bg-red-100 text-red-700 border-red-200' if category == 'error' else 'bg-green-100 text-green-700 border-green-200' }} p-4 rounded-xl border mb-4 flex items-center justify-between shadow-sm">
+                        <div class="{{ 'bg-red-100 text-red-700 border-red-200' if category == 'error' else 'bg-green-100 text-green-700 border-green-200' }} p-4 rounded-xl border mb-4 flex items-center justify-between shadow-sm" {% if is_school_login %}role="alert"{% endif %}>
                             <span class="font-medium">{{ message }}</span>
                             <button onclick="this.parentElement.remove()" class="text-xl opacity-50 hover:opacity-100">&times;</button>
                         </div>
@@ -278,13 +281,15 @@
             {% endif %}
         {% endwith %}
 
-        <main class="container mx-auto px-4 py-8">
+        <main class="{% if is_school_login %}m-0 min-h-screen p-0{% else %}container mx-auto px-4 py-8{% endif %}">
             {% block content %}{% endblock %}
         </main>
 
+        {% if not is_school_login %}
         <footer class="mt-auto py-8 text-center text-gray-400 text-sm">
             <p>&copy; {{ datetime.now().year }} {{ school.school_name }} &bull; Powered by SkoolTrack Pro</p>
         </footer>
+        {% endif %}
     {% endif %}
 
     <script>
