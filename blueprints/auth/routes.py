@@ -26,6 +26,9 @@ def login():
 
         if user:
             school = school_or_error
+            # A browser session must never carry school and platform identities
+            # at the same time.
+            session.clear()
             session['userNo'] = user.userNo
             session['username'] = user.username
             session['staff_id'] = user.StaffID
@@ -192,9 +195,26 @@ def manage_users():
                     username=request.form.get('username'),
                     password=request.form.get('password'),
                     staff_id=None,
-                    is_admin=bool(request.form.get('is_admin'))
+                    is_admin=bool(request.form.get('is_admin')),
+                    email=request.form.get('email'),
                 )
                 flash("User created successfully.", "success")
+            elif action == 'set_email':
+                from models import User, db
+                email = (request.form.get('email') or '').strip().lower() or None
+                user_id = request.form.get('user_id', type=int)
+                target = User.query.filter_by(userNo=user_id, school_id=school_id).first()
+                if not target:
+                    raise ValueError('User not found in this school.')
+                if email and User.query.filter(
+                    User.school_id == school_id,
+                    User.userNo != target.userNo,
+                    db.func.lower(User.email) == email,
+                ).first():
+                    raise ValueError('Email address is already assigned to another user in this school.')
+                target.email = email
+                db.session.commit()
+                flash('Recovery email updated.', 'success')
             elif action == 'delete':
                 user_id = request.form.get('user_id')
                 service.delete_user(user_id, school_id)

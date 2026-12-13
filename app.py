@@ -29,6 +29,8 @@ def create_app(config_class=Config):
     # Register Blueprints
     from blueprints.auth.routes import auth_bp
     app.register_blueprint(auth_bp)
+    from blueprints.auth.password_reset import password_reset_bp
+    app.register_blueprint(password_reset_bp)
     from blueprints.staff.routes import staff_bp
     app.register_blueprint(staff_bp)
     from blueprints.super_admin.routes import super_admin_bp

@@ -1,6 +1,7 @@
 from flask import session, current_app, flash
 from datetime import UTC, datetime, timedelta
-from sqlalchemy import func
+from werkzeug.security import check_password_hash
+from sqlalchemy import func, or_
 from models import User, School
 from .utils import verify_legacy_password
 from platform_bp.services.subscriptions import get_subscription_by_school
@@ -31,16 +32,46 @@ class AuthService:
         if not subscription and school.subscription_end and school.subscription_end < today:
             return None, "School is inactive or subscription has expired."
 
-        user = User.query.filter(
-            func.lower(User.username) == normalized_username.lower(),
+        matches = User.query.filter(
             User.school_id == school.id,
-        ).first()
+            or_(
+                func.lower(User.username) == normalized_username.lower(),
+                func.lower(User.email) == normalized_username.lower(),
+            ),
+        ).limit(2).all()
+        # Do not authenticate an ambiguous identifier when one account's email
+        # matches another account's username.
+        user = matches[0] if len(matches) == 1 else None
 
         if not user or user.access_flag != 1:
             return None, "Invalid username or password."
 
-        if not verify_legacy_password(password, user.pwd, user.userNo):
+        now = datetime.now(UTC).replace(tzinfo=None)
+        if user.locked_until and user.locked_until > now:
             return None, "Invalid username or password."
+
+        if not verify_legacy_password(password, user.pwd, user.userNo):
+            user.failed_login_count = (user.failed_login_count or 0) + 1
+            if user.failed_login_count >= 5:
+                user.failed_login_count = 0
+                user.locked_until = now + timedelta(minutes=15)
+            from extensions import db
+            db.session.commit()
+            return None, "Invalid username or password."
+
+        # Preserve compatibility with old plaintext/MD5 accounts, but upgrade
+        # the stored value immediately after a successful legacy sign-in.
+        try:
+            modern_hash_valid = check_password_hash(user.pwd or '', password)
+        except (TypeError, ValueError):
+            modern_hash_valid = False
+        if not modern_hash_valid:
+            from .utils import hash_password
+            user.pwd = hash_password(password)
+        user.failed_login_count = 0
+        user.locked_until = None
+        from extensions import db
+        db.session.commit()
 
         return user, school
 
@@ -48,7 +79,7 @@ class AuthService:
         from models import User
         return User.query.filter_by(school_id=school_id).all()
 
-    def create_user(self, school_id, username, password, staff_id, access_flag=1, is_admin=False):
+    def create_user(self, school_id, username, password, staff_id, access_flag=1, is_admin=False, email=None):
         from models import User, db
         from .utils import hash_password
 
@@ -58,8 +89,16 @@ class AuthService:
         if User.query.filter_by(username=username, school_id=school_id).first():
             raise Exception("Username already exists in this school.")
 
+        normalized_email = (email or '').strip().lower()
+        if normalized_email and User.query.filter(
+            User.school_id == school_id,
+            func.lower(User.email) == normalized_email,
+        ).first():
+            raise Exception("Email address is already assigned to a user in this school.")
+
         user = User(
             username=username,
+            email=normalized_email or None,
             pwd=hash_password(password),
             access_flag=access_flag,
             TA=1 if is_admin else 0,
