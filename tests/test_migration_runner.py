@@ -1103,6 +1103,55 @@ def test_local_migration_target_rejects_production_before_connect(monkeypatch):
         migrate_db._get_database_connection()
 
 
+def test_production_migration_target_requires_explicit_opt_in(monkeypatch):
+    monkeypatch.setenv('RENDER', 'true')
+    monkeypatch.delenv('ALLOW_PRODUCTION_MIGRATIONS', raising=False)
+
+    with pytest.raises(migrate_db.MigrationError, match='hosted environments'):
+        migrate_db._migration_target_config()
+
+
+def test_production_migration_target_requires_remote_database_and_logs_opt_in(monkeypatch, capsys):
+    values = {
+        'RENDER': 'true',
+        'ALLOW_PRODUCTION_MIGRATIONS': 'true',
+        'DB_HOST': 'db.production.example',
+        'DB_PORT': '3306',
+        'DB_NAME': 'schoolmngt_production',
+        'DB_USER': 'migration_operator',
+        'DB_PASSWORD': 'sensitive-test-value',
+    }
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+    target = migrate_db._migration_target_config()
+
+    assert target == {
+        'host': 'db.production.example', 'port': 3306,
+        'database': 'schoolmngt_production', 'mode': 'production',
+    }
+    logged = capsys.readouterr().err
+    assert 'PRODUCTION MIGRATION MODE ENABLED' in logged
+    assert 'sensitive-test-value' not in logged
+
+
+def test_production_migration_target_rejects_loopback_even_with_opt_in(monkeypatch):
+    values = {
+        'RENDER': 'true',
+        'ALLOW_PRODUCTION_MIGRATIONS': 'true',
+        'DB_HOST': '127.0.0.1',
+        'DB_PORT': '3306',
+        'DB_NAME': 'schoolmngt_production',
+        'DB_USER': 'migration_operator',
+        'DB_PASSWORD': 'sensitive-test-value',
+    }
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(migrate_db.MigrationError, match='remote DB_HOST'):
+        migrate_db._migration_target_config()
+
+
 def test_local_migration_target_requires_loopback_and_test_suffix(monkeypatch):
     values = {
         'ALLOW_LOCAL_MIGRATIONS': 'true', 'APP_ENV': 'development',
@@ -1160,6 +1209,47 @@ def test_connected_migration_target_checks_actual_peer_and_server_identity():
     with pytest.raises(migrate_db.MigrationError, match='does not match'):
         migrate_db._verify_connected_migration_target(wrong_server, target)
     assert wrong_server.closed is True
+
+
+class VerifiedProductionSocket:
+    def getpeername(self):
+        return ('203.0.113.10', 3306)
+
+
+class VerifiedProductionConnection(VerifiedLocalConnection):
+    _sock = VerifiedProductionSocket()
+
+    def fetchone(self):
+        return ('schoolmngt_production', 'mariadb-prod', 3306, 4, '10.11.8-MariaDB')
+
+
+def test_connected_production_target_checks_resolved_peer_and_database(monkeypatch):
+    monkeypatch.setattr(
+        migrate_db.socket, 'getaddrinfo',
+        lambda *_args, **_kwargs: [(None, None, None, None, ('203.0.113.10', 3306))],
+    )
+    target = {
+        'host': 'db.production.example', 'port': 3306,
+        'database': 'schoolmngt_production', 'mode': 'production',
+    }
+
+    migrate_db._verify_connected_migration_target(VerifiedProductionConnection(), target)
+
+
+def test_connected_production_target_rejects_unexpected_peer(monkeypatch):
+    monkeypatch.setattr(
+        migrate_db.socket, 'getaddrinfo',
+        lambda *_args, **_kwargs: [(None, None, None, None, ('203.0.113.11', 3306))],
+    )
+    connection = VerifiedProductionConnection()
+    target = {
+        'host': 'db.production.example', 'port': 3306,
+        'database': 'schoolmngt_production', 'mode': 'production',
+    }
+
+    with pytest.raises(migrate_db.MigrationError, match='explicitly approved production target'):
+        migrate_db._verify_connected_migration_target(connection, target)
+    assert connection.closed is True
 
 
 def test_migration_runner_executes_schema_for_empty_database(monkeypatch):
