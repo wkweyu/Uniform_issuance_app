@@ -43,7 +43,9 @@
 
 {% if not current_year %}
 <div class="mb-6 p-4 bg-red-50 border-l-4 border-red-500 rounded">
-  <p class="text-red-800"><i class="fas fa-exclamation-triangle mr-2"></i><strong>Warning:</strong> No active academic year configured. Please set up academic years in admin settings first.</p>
+  <p class="text-red-800"><i class="fas fa-exclamation-triangle mr-2"></i><strong>Warning:</strong> No active academic year configured.
+    <a href="{{ url_for('classes.manage_academic_years') }}" class="font-semibold underline">Configure academic years</a>.
+  </p>
 </div>
 {% endif %}
 
@@ -113,8 +115,11 @@
           <h3 class="font-bold text-gray-800">📚 Class Subjects</h3>
           <i class="fas fa-book text-purple-600 text-xl"></i>
         </div>
-        <p class="text-gray-600 text-sm mb-4">Allocate subjects to specific classes and mark compulsory status.</p>
-        <a href="/admin/class_subjects_select" class="w-full text-center inline-block bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700 transition font-semibold text-sm">
+        <p class="text-gray-600 text-sm mb-4">Manage the subject catalogue and allocate subjects to classes.</p>
+        <a href="{{ url_for('classes.manage_subjects') }}" class="w-full text-center inline-block bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700 transition font-semibold text-sm mb-2">
+          Manage Subject Catalogue
+        </a>
+        <a href="{{ url_for('classes.class_subjects_select') }}" class="w-full text-center inline-block border border-purple-600 text-purple-700 px-4 py-2 rounded-lg hover:bg-purple-50 transition font-semibold text-sm">
           Configure Subjects
         </a>
       </div>
@@ -241,7 +246,7 @@
   <div class="mt-4 p-4 bg-blue-50 border-l-4 border-blue-500 rounded">
     <p class="text-blue-800 text-sm">
       <i class="fas fa-info-circle mr-2"></i>
-      <strong>Tip:</strong> Configure academic years, class groups, and streams in Admin Settings before creating classes.
+      <strong>Tip:</strong> Configure <a href="{{ url_for('classes.manage_academic_years') }}" class="font-semibold underline">academic years</a>, class groups, and streams before creating classes.
     </p>
   </div>
 </div>

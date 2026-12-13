@@ -21,6 +21,14 @@ def _required_int(value, field_name):
     except (TypeError, ValueError):
         raise ValueError(f'{field_name} must be a valid integer.')
 
+def _optional_int(value, field_name):
+    if value in (None, ''):
+        return None
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        raise ValueError(f'{field_name} must be a valid integer.')
+
 def get_current_term_and_year():
     from core.helpers import get_current_term_and_year
     return get_current_term_and_year()
@@ -32,8 +40,14 @@ def admit_student():
     service = StudentService(connection)
 
     if request.method == 'POST':
-        class_id = request.form.get('class_id')
-        class_data = service.get_class_details(class_id)
+        try:
+            class_id = _required_int(request.form.get('class_id'), 'class_id')
+            student_group_id = _optional_int(request.form.get('student_group_id'), 'student_group_id')
+        except ValueError as exc:
+            flash(str(exc), 'error')
+            class_id = None
+            student_group_id = None
+        class_data = service.get_class_details(class_id) if class_id is not None else None
 
         student_data = {
             'admno': request.form.get('admno').strip(),
@@ -46,7 +60,7 @@ def admit_student():
             'religion': request.form.get('religion', 'Christianity'),
             'category': request.form.get('category', 'Day'),
             'boarding': 'YES' if request.form.get('category') == 'Boarding' else 'NO',
-            'student_group_id': request.form.get('student_group_id'),
+            'student_group_id': student_group_id,
             'route_id': request.form.get('route_id') if request.form.get('category') == 'Transport' else None,
             'alt_contact': request.form.get('alt_contact', '').strip(),
             'stream': class_data['stream_code'] if class_data else '',
@@ -63,32 +77,36 @@ def admit_student():
         }
 
         try:
-            if service.check_admno_exists(student_data['admno']):
-                flash(f"Admission number {student_data['admno']} already exists!", "error")
-            else:
-                service.admit_student(student_data, parent_data, class_id, academic_year_id)
+            if class_id is not None:
+                if service.check_admno_exists(student_data['admno']):
+                    flash(f"Admission number {student_data['admno']} already exists!", "error")
+                else:
+                    created_admno = service.admit_student(
+                        student_data, parent_data, class_id, academic_year_id
+                    )
+                    student_data['admno'] = created_admno
 
-                # Handling Fees invoicing if transport
-                if student_data['category'] == 'Transport' and student_data['route_id']:
-                    route_data = service.get_transport_route_by_id(student_data['route_id'])
-                    if route_data:
-                        votehead_name = "Transport"
-                        votehead_id = service.get_or_create_votehead(votehead_name, "Standard Transport Charges")
-                        term_id = service.get_current_term_id()
+                    # Handling Fees invoicing if transport
+                    if student_data['category'] == 'Transport' and student_data['route_id']:
+                        route_data = service.get_transport_route_by_id(student_data['route_id'])
+                        if route_data:
+                            votehead_name = "Transport"
+                            votehead_id = service.get_or_create_votehead(votehead_name, "Standard Transport Charges")
+                            term_id = service.get_current_term_id()
 
-                        if academic_year_id and term_id:
-                            fees_service = FeesService(connection, school_id=service.school_id)
-                            fees_service.invoice_student(
-                                admno=student_data['admno'],
-                                year_id=academic_year_id,
-                                term_id=term_id,
-                                structure_id=0,
-                                user_id=session.get('userNo'),
-                                custom_items=[{'votehead_id': votehead_id, 'votehead_name': votehead_name, 'amount': route_data['amount']}]
-                            )
+                            if academic_year_id and term_id:
+                                fees_service = FeesService(connection, school_id=service.school_id)
+                                fees_service.invoice_student(
+                                    admno=student_data['admno'],
+                                    year_id=academic_year_id,
+                                    term_id=term_id,
+                                    structure_id=0,
+                                    user_id=session.get('userNo'),
+                                    custom_items=[{'votehead_id': votehead_id, 'votehead_name': votehead_name, 'amount': route_data['amount']}]
+                                )
 
-                flash(f"Student admitted successfully. ID: {student_data['admno']}", "success")
-                return redirect(url_for('students.print_admission_form', admno=student_data['admno']))
+                    flash(f"Student admitted successfully. ID: {student_data['admno']}", "success")
+                    return redirect(url_for('students.print_admission_form', admno=student_data['admno']))
         except Exception as e:
             flash(f"Error during admission: {str(e)}", "error")
 
@@ -241,7 +259,7 @@ def api_search_students():
     finally:
         connection.close()
 
-@students_bp.route('/student/<int:admno>/edit', methods=['GET', 'POST'])
+@students_bp.route('/student/<admno>/edit', methods=['GET', 'POST'])
 @admin_required
 def edit_student(admno):
     connection = get_db_connection()
@@ -368,7 +386,7 @@ def parents_list():
         end_date=end_date or ''
     )
 
-@students_bp.route('/student/<int:admno>')
+@students_bp.route('/student/<admno>')
 @login_required
 def student_profile(admno):
     connection = get_db_connection()
@@ -461,7 +479,7 @@ def search_parents():
     finally:
         connection.close()
 
-@students_bp.route('/student/<int:admno>/toggle_status', methods=['POST'])
+@students_bp.route('/student/<admno>/toggle_status', methods=['POST'])
 @admin_required
 def toggle_student_status(admno):
     connection = get_db_connection()
@@ -478,7 +496,7 @@ def toggle_student_status(admno):
         connection.close()
     return redirect(url_for('students.student_profile', admno=admno))
 
-@students_bp.route('/student/<int:admno>/statement')
+@students_bp.route('/student/<admno>/statement')
 @login_required
 def student_fee_statement(admno):
     return redirect(url_for('fees.student_statement', admno=admno))

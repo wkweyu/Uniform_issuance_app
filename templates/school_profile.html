@@ -71,6 +71,51 @@
             </div>
         </div>
 
+        <section class="border-t pt-6 space-y-4">
+            <div>
+                <h2 class="text-lg font-bold text-gray-800">Fee Payment Details</h2>
+                <p class="text-sm text-gray-500">These details appear on printed fee structures and can be updated whenever your payment instructions change.</p>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Bank Name</label>
+                    <input type="text" name="bank_name" value="{{ settings.bank_name or '' }}" maxlength="100"
+                           class="w-full border rounded-lg px-4 py-2.5 text-sm" placeholder="e.g. Kenya Commercial Bank">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Bank Branch</label>
+                    <input type="text" name="bank_branch" value="{{ settings.bank_branch or '' }}" maxlength="100"
+                           class="w-full border rounded-lg px-4 py-2.5 text-sm" placeholder="e.g. Bungoma Branch">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Account Name</label>
+                    <input type="text" name="bank_account_name" value="{{ settings.bank_account_name or '' }}" maxlength="150"
+                           class="w-full border rounded-lg px-4 py-2.5 text-sm" placeholder="Account holder name">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Account Number</label>
+                    <input type="text" name="bank_account_number" value="{{ settings.bank_account_number or '' }}" maxlength="50"
+                           class="w-full border rounded-lg px-4 py-2.5 text-sm" placeholder="School fee account number">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">M-Pesa Paybill / Till Number</label>
+                    <input type="text" name="paybill_number" value="{{ settings.paybill_number or '' }}" maxlength="50"
+                           class="w-full border rounded-lg px-4 py-2.5 text-sm" placeholder="Paybill or till number">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">M-Pesa Account / Reference</label>
+                    <input type="text" name="paybill_account" value="{{ settings.paybill_account or '' }}" maxlength="100"
+                           class="w-full border rounded-lg px-4 py-2.5 text-sm" placeholder="Student admission number">
+                </div>
+                <div class="md:col-span-2">
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Additional Payment Instructions</label>
+                    <textarea name="payment_instructions" rows="3" maxlength="4000"
+                              class="w-full border rounded-lg px-4 py-2.5 text-sm"
+                              placeholder="Add any other approved payment methods or instructions.">{{ settings.payment_instructions or '' }}</textarea>
+                </div>
+            </div>
+        </section>
+
         <div class="pt-2">
             <button type="submit" class="bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 transition text-sm font-medium">
                 <i class="fas fa-save mr-1"></i> Save Profile

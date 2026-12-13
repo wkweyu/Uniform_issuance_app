@@ -168,6 +168,11 @@
                             <span class="px-2.5 py-1 bg-gray-100 text-gray-800 rounded-lg text-[10px] font-bold uppercase tracking-wider">
                                 {{ s.student_category }} Profile
                             </span>
+                            {% if s.sponsor_name %}
+                            <div class="mt-1 text-[10px] font-bold text-indigo-700">Sponsor: {{ s.sponsor_name }}</div>
+                            {% else %}
+                            <div class="mt-1 text-[10px] text-gray-400">Standard structure</div>
+                            {% endif %}
                         </td>
                         <td class="py-4 px-6 text-center">
                             <span class="px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1
@@ -183,7 +188,7 @@
                         </td>
                         <td class="py-4 px-6 text-center">
                             <div class="flex items-center justify-center gap-2 flex-wrap">
-                                <button onclick="viewAssignedStudents({{ s.id }}, '{{ s.label }} ({{ s.student_category }})')" title="View assigned students" class="p-2 text-indigo-600 hover:bg-indigo-50 rounded-xl transition font-bold text-xs flex items-center gap-1">
+                                <button onclick="viewAssignedStudents({{ s.id }}, {{ (s.label ~ ' (' ~ s.student_category ~ ')')|tojson }})" title="View assigned students" class="p-2 text-indigo-600 hover:bg-indigo-50 rounded-xl transition font-bold text-xs flex items-center gap-1">
                                     <i class="fas fa-users"></i> Students
                                 </button>
                                 <a href="{{ url_for('fees.edit_fee_structure', structure_id=s.id) }}" class="p-2 text-blue-600 hover:bg-blue-50 rounded-xl transition font-bold text-xs flex items-center gap-1">
@@ -195,7 +200,7 @@
                                         <i class="fas fa-copy"></i> Clone
                                     </button>
                                 </form>
-                                <a href="{{ url_for('fees.fee_structure_card', year_id=s.academic_year_id, group_code=s.class_group_code, class_id=s.class_id or '', category=s.student_category) }}" target="_blank" class="p-2 text-emerald-600 hover:bg-emerald-50 rounded-xl transition font-bold text-xs flex items-center gap-1">
+                                <a href="{{ url_for('fees.fee_structure_card', year_id=s.academic_year_id, group_code=s.class_group_code, class_id=s.class_id or '', category=s.student_category, sponsor_id=s.sponsor_id or '') }}" target="_blank" class="p-2 text-emerald-600 hover:bg-emerald-50 rounded-xl transition font-bold text-xs flex items-center gap-1">
                                     <i class="fas fa-print"></i> Print
                                 </a>
                                 {% if s.status == 'DRAFT' and s.approval_status == 'APPROVED' %}
@@ -241,7 +246,7 @@
 
 <!-- Assigned Students Modal -->
 <div id="studentsModal" class="fixed inset-0 bg-black bg-opacity-60 hidden flex items-center justify-center p-4 z-50 backdrop-blur-sm">
-    <div class="bg-white rounded-3xl shadow-2xl w-full max-w-3xl overflow-hidden animate-slideUp font-sans">
+    <div class="bg-white rounded-3xl shadow-2xl w-full max-w-6xl overflow-hidden animate-slideUp font-sans">
         <div class="p-6 bg-indigo-900 text-white flex justify-between items-center">
             <div>
                 <h3 class="text-xl font-bold" id="modalScopeTitle">Assigned Students</h3>
@@ -254,6 +259,18 @@
                 <i class="fas fa-spinner fa-spin text-2xl mb-2"></i>
                 <p class="text-xs">Fetching assigned student list...</p>
             </div>
+            <div id="studentFilters" class="hidden grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
+                <input id="studentSearch" type="search" oninput="filterAssignedStudents()" placeholder="Search admission number or name" class="border rounded-lg px-3 py-2 text-sm">
+                <select id="studentClassFilter" onchange="filterAssignedStudents()" class="border rounded-lg px-3 py-2 text-sm">
+                    <option value="">All classes</option>
+                </select>
+                <select id="studentStreamFilter" onchange="filterAssignedStudents()" class="border rounded-lg px-3 py-2 text-sm">
+                    <option value="">All streams</option>
+                </select>
+                <select id="studentCategoryFilter" onchange="filterAssignedStudents()" class="border rounded-lg px-3 py-2 text-sm">
+                    <option value="">All groups/categories</option>
+                </select>
+            </div>
             <table class="w-full text-left text-xs border-collapse hidden" id="studentsTable">
                 <thead>
                     <tr class="border-b border-gray-100 font-black text-gray-400 uppercase tracking-wider">
@@ -261,7 +278,10 @@
                         <th class="py-2.5 px-3">Adm No</th>
                         <th class="py-2.5 px-3">Student Name</th>
                         <th class="py-2.5 px-3">Class</th>
+                        <th class="py-2.5 px-3">Stream</th>
+                        <th class="py-2.5 px-3">Student Group</th>
                         <th class="py-2.5 px-3">Category</th>
+                        <th class="py-2.5 px-3">Sponsor</th>
                         <th class="py-2.5 px-3 text-right">Balance</th>
                     </tr>
                 </thead>
@@ -285,11 +305,78 @@ function filterTable() {
     });
 }
 
+let assignedStudents = [];
+
+function populateStudentFilter(id, label, values) {
+    const select = document.getElementById(id);
+    select.replaceChildren(new Option(label, ''));
+    [...new Set(values.filter(Boolean))].sort().forEach(value => {
+        select.add(new Option(value, value));
+    });
+}
+
+function filterAssignedStudents() {
+    const search = document.getElementById('studentSearch').value.trim().toLowerCase();
+    const classId = document.getElementById('studentClassFilter').value;
+    const stream = document.getElementById('studentStreamFilter').value;
+    const category = document.getElementById('studentCategoryFilter').value;
+    const filtered = assignedStudents.filter(student => {
+        const searchable = [
+            student.AdmNo, student.FName, student.MName, student.SName,
+            student.class_name, student.stream_code, student.student_group_name,
+            student.category, student.sponsor_name
+        ].filter(Boolean).join(' ').toLowerCase();
+        return (!search || searchable.includes(search))
+            && (!classId || String(student.class_id) === classId)
+            && (!stream || student.stream_code === stream)
+            && (!category || student.student_group_name === category || student.category === category);
+    });
+
+    const body = document.getElementById('studentsTableBody');
+    body.replaceChildren();
+    document.getElementById('modalStudentCount').textContent =
+        `${filtered.length} of ${assignedStudents.length} student(s) in this fee scope.`;
+    if (!filtered.length) {
+        const row = body.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 9;
+        cell.className = 'text-center py-6 text-gray-400';
+        cell.textContent = 'No students match these filters.';
+        return;
+    }
+
+    filtered.forEach((student, index) => {
+        const row = body.insertRow();
+        const values = [
+            index + 1,
+            student.AdmNo,
+            [student.FName, student.MName, student.SName].filter(Boolean).join(' '),
+            student.class_name,
+            student.stream_code ? `Stream ${student.stream_code}` : '-',
+            student.student_group_name || '-',
+            student.category || 'General',
+            student.sponsor_name || 'Standard',
+        ];
+        values.forEach((value, cellIndex) => {
+            const cell = row.insertCell();
+            cell.className = 'py-2.5 px-3';
+            cell.textContent = value == null ? '' : String(value);
+            if (cellIndex === 1) cell.classList.add('font-extrabold', 'text-blue-600');
+            if (cellIndex === 2) cell.classList.add('font-bold', 'text-gray-900');
+        });
+        const balanceCell = row.insertCell();
+        const balance = Number(student.balance || 0);
+        balanceCell.className = `py-2.5 px-3 text-right font-black ${balance > 0 ? 'text-rose-600' : 'text-emerald-600'}`;
+        balanceCell.textContent = `KES ${balance.toLocaleString('en-US', {minimumFractionDigits: 2})}`;
+    });
+}
+
 function viewAssignedStudents(structureId, scopeName) {
     document.getElementById('modalScopeTitle').textContent = 'Assigned Students: ' + scopeName;
     document.getElementById('modalStudentCount').textContent = 'Fetching assigned students...';
     document.getElementById('studentsLoading').classList.remove('hidden');
     document.getElementById('studentsTable').classList.add('hidden');
+    document.getElementById('studentFilters').classList.add('hidden');
     document.getElementById('studentsModal').classList.remove('hidden');
 
     fetch('/api/fees/structures/' + structureId + '/assigned-students')
@@ -297,26 +384,20 @@ function viewAssignedStudents(structureId, scopeName) {
         .then(data => {
             document.getElementById('studentsLoading').classList.add('hidden');
             if (data.success) {
-                document.getElementById('modalStudentCount').textContent = data.total_count + ' student(s) assigned to this billing scope.';
-                const body = document.getElementById('studentsTableBody');
-                body.innerHTML = '';
-                if (data.students.length === 0) {
-                    body.innerHTML = '<tr><td colspan="6" class="text-center py-6 text-gray-400">No active students assigned to this billing scope.</td></tr>';
-                } else {
-                    data.students.forEach((s, idx) => {
-                        const tr = document.createElement('tr');
-                        tr.className = 'hover:bg-gray-50';
-                        tr.innerHTML = `
-                            <td class="py-2.5 px-3 font-bold text-gray-400">${idx + 1}</td>
-                            <td class="py-2.5 px-3 font-extrabold text-blue-600">${s.AdmNo}</td>
-                            <td class="py-2.5 px-3 font-bold text-gray-900">${s.FName} ${s.MName || ''} ${s.SName}</td>
-                            <td class="py-2.5 px-3">${s.class_name}</td>
-                            <td class="py-2.5 px-3"><span class="px-2 py-0.5 bg-gray-100 rounded text-[10px] font-bold">${s.category || 'Regular'}</span></td>
-                            <td class="py-2.5 px-3 text-right font-black ${s.balance > 0 ? 'text-rose-600' : 'text-emerald-600'}">KES ${parseFloat(s.balance || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}</td>
-                        `;
-                        body.appendChild(tr);
-                    });
-                }
+                assignedStudents = data.students || [];
+                populateStudentFilter('studentClassFilter', 'All classes', assignedStudents.map(student => student.class_name));
+                const classFilter = document.getElementById('studentClassFilter');
+                assignedStudents.forEach(student => {
+                    if (student.class_name) {
+                        const option = [...classFilter.options].find(item => item.text === student.class_name);
+                        if (option) option.value = String(student.class_id);
+                    }
+                });
+                populateStudentFilter('studentStreamFilter', 'All streams', assignedStudents.map(student => student.stream_code));
+                populateStudentFilter('studentCategoryFilter', 'All groups/categories', assignedStudents.flatMap(student => [student.student_group_name, student.category]));
+                document.getElementById('studentSearch').value = '';
+                document.getElementById('studentFilters').classList.remove('hidden');
+                filterAssignedStudents();
                 document.getElementById('studentsTable').classList.remove('hidden');
             } else {
                 document.getElementById('modalStudentCount').textContent = 'Error: ' + data.message;
@@ -324,7 +405,8 @@ function viewAssignedStudents(structureId, scopeName) {
         })
         .catch(err => {
             document.getElementById('studentsLoading').classList.add('hidden');
-            document.getElementById('modalStudentCount').textContent = 'Failed to load student list.';
+            document.getElementById('modalStudentCount').textContent =
+                'Failed to load student list. Please refresh and try again.';
         });
 }
 

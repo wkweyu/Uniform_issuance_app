@@ -111,13 +111,14 @@
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
-                                <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Admission Number <span class="text-red-500">*</span></label>
+                                <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Admission Number <span class="text-gray-400 normal-case">(leave blank to generate)</span></label>
                                 <div class="relative">
                                     <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400 font-mono text-sm">#</span>
-                                    <input type="text" name="admno" id="admno" required
+                                    <input type="text" name="admno" id="admno"
                                            class="w-full pl-8 pr-4 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm font-mono font-bold text-gray-900 focus:ring-2 focus:ring-blue-500 focus:bg-white"
-                                           placeholder="e.g. 2026001">
+                                           placeholder="e.g. 2026001 or leave blank">
                                 </div>
+                                <p class="mt-1 text-[10px] text-gray-500">Blank numbers use the next numeric number for this school. Enter one numeric number manually first if the school has no numeric admission history.</p>
                                 <div id="admnoAlert" class="mt-1 text-xs font-bold text-red-600 hidden flex items-center">
                                     <i class="fas fa-exclamation-circle mr-1"></i> Admission number already exists!
                                 </div>
@@ -227,6 +228,12 @@
                                 <option value="{{ g.id }}">{{ g.name }}</option>
                                 {% endfor %}
                             </select>
+                            {% if not student_groups %}
+                            <p class="mt-1 text-[10px] text-gray-500">
+                                No billing groups are configured.
+                                <a href="{{ url_for('fees.manage_student_groups') }}" class="font-bold text-blue-600 hover:underline">Create a billing group</a>
+                            </p>
+                            {% endif %}
                         </div>
 
                         <!-- Dynamic Transport Section -->
@@ -427,11 +434,7 @@
                 const fn = document.getElementById('fname').value.trim();
                 const ln = document.getElementById('lname').value.trim();
                 const gender = document.querySelector('input[name="gender"]:checked');
-                if (!adm) {
-                    showError("Admission Number is required.");
-                    return;
-                }
-                if (isAdmnoDuplicate) {
+                if (adm && isAdmnoDuplicate) {
                     showError("Admission Number already exists in the system. Please enter a unique Admission Number.");
                     return;
                 }
@@ -469,7 +472,7 @@
             goToStep(3);
             return false;
         }
-        if (isAdmnoDuplicate) {
+        if (document.getElementById('admno').value.trim() && isAdmnoDuplicate) {
             e.preventDefault();
             showError("Cannot submit form: Admission Number already exists in the system.");
             goToStep(1);

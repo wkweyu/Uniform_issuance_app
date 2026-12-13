@@ -44,14 +44,16 @@
     </div>
 
     <div>
-      <label class="block text-sm font-medium">Driver:</label>
-      <input
-        type="text"
-        name="driver_name"
-        value="{{ bus.driver_name }}"
-        class="w-full border px-3 py-2 rounded"
-        placeholder="John Doe"
-      />
+      <label class="block text-sm font-medium">Driver (Transport support staff):</label>
+      <select name="driver_membership_id" required class="w-full border px-3 py-2 rounded"><option value="">Select driver</option>
+        {% for member in transport_staff %}<option value="{{ member.id }}" {% if member.id == bus.driver_membership_id %}selected{% endif %}>{{ member.full_name }} — {{ member.staff_id }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-sm font-medium">Co-driver (Transport support staff):</label>
+      <select name="co_driver_membership_id" required class="w-full border px-3 py-2 rounded"><option value="">Select co-driver</option>
+        {% for member in transport_staff %}<option value="{{ member.id }}" {% if member.id == bus.co_driver_membership_id %}selected{% endif %}>{{ member.full_name }} — {{ member.staff_id }}</option>{% endfor %}
+      </select>
     </div>
 
     <div>

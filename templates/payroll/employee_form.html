@@ -13,7 +13,7 @@
             <select name="staff_id" required class="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-indigo-500 focus:border-indigo-500">
                 <option value="">-- Select Staff --</option>
                 {% for s in staff_list %}
-                <option value="{{ s.staffID }}">{{ s.surname }} {{ s.firstname }} ({{ s.staffID }})</option>
+                <option value="{{ s.staffID }}" {% if request.args.get('staff_id') == s.staffID %}selected{% endif %}>{{ s.surname }} {{ s.firstname }} ({{ s.staffID }})</option>
                 {% endfor %}
             </select>
         </div>

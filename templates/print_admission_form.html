@@ -74,6 +74,11 @@
                             <p class="text-[10px] font-bold text-gray-400 uppercase">Full Name</p>
                             <p class="font-bold text-gray-800 text-lg">{{ student.Fullname }}</p>
                         </div>
+                        <div class="mt-3 pt-3 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-3 gap-2 text-sm">
+                            <div><span class="text-gray-500">Bus:</span> <strong>{{ route.bus_reg_no or 'Not assigned' }}</strong></div>
+                            <div><span class="text-gray-500">Driver:</span> <strong>{{ route.driver_name or 'Not assigned' }}</strong></div>
+                            <div><span class="text-gray-500">Co-driver:</span> <strong>{{ route.co_driver_name or 'Not assigned' }}</strong></div>
+                        </div>
                         <div>
                             <p class="text-[10px] font-bold text-gray-400 uppercase">Gender</p>
                             <p class="font-bold text-gray-800">{{ student.Sex }}</p>

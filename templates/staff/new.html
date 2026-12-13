@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-8">
+    <div>
+        <h1 class="text-2xl font-bold text-gray-800 mb-2">Add Staff Member</h1>
+        <p class="text-gray-600">Record the staff member's school employment. Login access and payroll enrollment are separate.</p>
+    </div>
+
+    <form method="post" class="bg-white rounded-xl shadow p-6 space-y-5">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <h2 class="text-lg font-semibold text-gray-800">Staff details</h2>
+        <div>
+            <label for="staff_id" class="block text-sm font-medium text-gray-700 mb-1">Staff ID <span class="font-normal text-gray-500">(optional)</span></label>
+            <input id="staff_id" name="staff_id" maxlength="12" pattern="[A-Za-z0-9._-]{1,12}"
+                   value="{{ form_data.get('staff_id', '') }}" placeholder="Legacy or manually assigned ID"
+                   class="w-full border rounded-lg px-3 py-2">
+            <p class="text-xs text-gray-500 mt-1">Enter an ID from your legacy system or choose one manually. Leave blank to generate an ID such as STF000000001.</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+                <label for="surname" class="block text-sm font-medium text-gray-700 mb-1">Last name <span class="text-red-600">*</span></label>
+                <input id="surname" name="surname" maxlength="128" required value="{{ form_data.get('surname', '') }}" autocomplete="family-name" class="w-full border rounded-lg px-3 py-2">
+            </div>
+            <div>
+                <label for="firstname" class="block text-sm font-medium text-gray-700 mb-1">First name <span class="text-red-600">*</span></label>
+                <input id="firstname" name="firstname" maxlength="128" required value="{{ form_data.get('firstname', '') }}" autocomplete="given-name" class="w-full border rounded-lg px-3 py-2">
+            </div>
+            <div>
+                <label for="initials" class="block text-sm font-medium text-gray-700 mb-1">Initials</label>
+                <input id="initials" name="initials" maxlength="128" value="{{ form_data.get('initials', '') }}" class="w-full border rounded-lg px-3 py-2">
+            </div>
+            <div>
+                <label for="staff_type" class="block text-sm font-medium text-gray-700 mb-1">Staff type <span class="text-red-600">*</span></label>
+                <select id="staff_type" name="staff_type" required class="w-full border rounded-lg px-3 py-2">
+                    <option value="support" {% if form_data.get('staff_type', 'support') == 'support' %}selected{% endif %}>Support staff</option>
+                    <option value="teacher" {% if form_data.get('staff_type') == 'teacher' %}selected{% endif %}>Teacher</option>
+                </select>
+            </div>
+            <div>
+                <label for="job_title" class="block text-sm font-medium text-gray-700 mb-1">Position / job title</label>
+                <input id="job_title" name="job_title" maxlength="128" value="{{ form_data.get('job_title', '') }}" placeholder="e.g. Mathematics Teacher, Bursar, Driver" class="w-full border rounded-lg px-3 py-2">
+            </div>
+            <div>
+                <label for="department" class="block text-sm font-medium text-gray-700 mb-1">Department</label>
+                <input id="department" name="department" maxlength="100" value="{{ form_data.get('department', '') }}" placeholder="e.g. Transport, Finance" class="w-full border rounded-lg px-3 py-2">
+                <p class="text-xs text-gray-500 mt-1">Transport drivers and co-drivers must be active support staff in the Transport department.</p>
+            </div>
+            <div>
+                <label for="start_date" class="block text-sm font-medium text-gray-700 mb-1">Employment start date</label>
+                <input id="start_date" type="date" name="start_date" value="{{ form_data.get('start_date', '') }}" class="w-full border rounded-lg px-3 py-2">
+            </div>
+            <div>
+                <label for="phone1" class="block text-sm font-medium text-gray-700 mb-1">Phone number</label>
+                <input id="phone1" name="phone1" maxlength="16" type="tel" autocomplete="tel" value="{{ form_data.get('phone1', '') }}" class="w-full border rounded-lg px-3 py-2">
+            </div>
+            <div>
+                <label for="phone2" class="block text-sm font-medium text-gray-700 mb-1">Alternate phone number</label>
+                <input id="phone2" name="phone2" maxlength="16" type="tel" value="{{ form_data.get('phone2', '') }}" class="w-full border rounded-lg px-3 py-2">
+            </div>
+        </div>
+        <p class="text-sm text-gray-500">If the entered ID already exists, this adds employment at this school and keeps its shared identity details unchanged. Teacher login access is handled separately.</p>
+        <div class="flex gap-3">
+            <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg">Save Staff Record</button>
+            <a href="{{ url_for('staff.directory') }}" class="bg-gray-200 px-5 py-2 rounded-lg">Cancel</a>
+        </div>
+    </form>
+
+    <section class="bg-white rounded-xl shadow p-6 space-y-4">
+        <div>
+            <h2 class="text-lg font-semibold text-gray-800">Import staff from CSV</h2>
+            <p class="text-sm text-gray-600 mt-1">Use a CSV exported from your legacy system or prepared from a spreadsheet. Existing IDs are retained; blank staff_id cells receive generated IDs. Rows import independently, so invalid rows are reported and skipped.</p>
+        </div>
+        <div class="rounded-lg bg-gray-50 p-3">
+            <p class="text-xs font-semibold text-gray-600 mb-1">CSV header row</p>
+            <code class="block text-xs text-gray-800 break-all">staff_id,surname,firstname,initials,phone1,phone2,job_title,department,staff_type,start_date</code>
+            <p class="text-xs text-gray-500 mt-2">staff_id may be blank. staff_type accepts teacher or support and defaults to support. Dates should use YYYY-MM-DD.</p>
+        </div>
+        <a href="{{ url_for('staff.bulk_import_template') }}" class="inline-flex items-center gap-2 text-indigo-700 hover:underline font-medium">
+            <i class="fas fa-download"></i> Download CSV template
+        </a>
+        <form method="post" action="{{ url_for('staff.bulk_import') }}" enctype="multipart/form-data" class="flex flex-col sm:flex-row sm:items-end gap-3">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="flex-1">
+                <label for="staff_csv" class="block text-sm font-medium text-gray-700 mb-1">CSV file</label>
+                <input id="staff_csv" name="staff_csv" type="file" accept=".csv,text/csv" required class="w-full border rounded-lg px-3 py-2">
+            </div>
+            <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-lg">Import CSV</button>
+        </form>
+    </section>
+</div>
+{% endblock %}

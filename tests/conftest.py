@@ -8,9 +8,26 @@ import sys
 os.environ['SKIP_DB_ENV_CHECK'] = '1'
 os.environ['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///:memory:'
 os.environ['FLASK_ENV'] = 'testing'
+os.environ['DB_HOST'] = '127.0.0.1'
+os.environ['DB_PORT'] = '1'
+os.environ['DB_USER'] = 'test'
+os.environ['DB_PASSWORD'] = 'test'
+os.environ['DB_NAME'] = 'test'
 
 # Now safe to import app
 from app import app as flask_app, db
+from core import tenancy
+from platform_bp.config.modules import blueprint_module_codes
+
+
+@pytest.fixture(autouse=True)
+def isolate_user_module_access(monkeypatch):
+    """Keep route tests independent of the local MySQL permission table."""
+    monkeypatch.setattr(
+        tenancy,
+        'get_user_allowed_modules',
+        lambda _user_id, _school_id: set(blueprint_module_codes().values()),
+    )
 
 
 @pytest.fixture(scope='session')

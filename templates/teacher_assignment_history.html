@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Teacher Assignment History{% endblock %}
+{% block content %}
+<div class="max-w-7xl mx-auto">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
+        <div>
+            <h1 class="text-2xl font-bold text-gray-800">Teacher Assignment History</h1>
+            <p class="text-gray-600 mt-1">Historical assignments are shown without applying current eligibility filters.</p>
+        </div>
+        <a href="{{ url_for('classes.allocate_teacher') }}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-center">New Assignment</a>
+    </div>
+    <div class="bg-white shadow rounded-lg overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-200">
+            <thead class="bg-gray-50">
+                <tr>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">Type</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">Class / Subject</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">Academic Year ID</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">User</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">Assignment</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">Current eligibility</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+                {% for assignment in assignments %}
+                <tr>
+                    <td class="px-4 py-3 text-sm">{{ assignment.assignment_type }}</td>
+                    <td class="px-4 py-3 text-sm">{{ assignment.class_name }}{% if assignment.subject_id %} / Subject {{ assignment.subject_id }}{% endif %}</td>
+                    <td class="px-4 py-3 text-sm">{{ assignment.academic_year_id }}</td>
+                    <td class="px-4 py-3 text-sm">
+                        {{ assignment.username or 'Account unavailable' }}
+                        {% if assignment.StaffID %}<span class="block text-xs text-gray-500">{{ assignment.StaffID }}</span>{% endif %}
+                    </td>
+                    <td class="px-4 py-3 text-sm">{{ 'Active' if assignment.is_active else 'Inactive / historical' }}</td>
+                    <td class="px-4 py-3 text-sm">{{ assignment.eligibility }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">No teacher assignments exist for this school.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

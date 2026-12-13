@@ -1,5 +1,5 @@
 from blueprints.classes.services import ClassManagementService, PromotionError, ValidationError
-from flask import Blueprint, render_template, request, redirect, url_for, session, g, jsonify, flash
+from flask import Blueprint, current_app, render_template, request, redirect, url_for, session, g, jsonify, flash
 from core.flash_messages import flash_message
 from core.permissions import admin_required, login_required
 
@@ -50,6 +50,54 @@ def manage_classes():
     except Exception as e:
         flash_message(f"Error loading dashboard: {str(e)}", "error")
         return redirect(url_for('index'))
+    finally:
+        connection.close()
+
+@classes_bp.route('/admin/academic-years', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def manage_academic_years():
+    connection = get_db_connection()
+    try:
+        service = ClassManagementService(connection)
+        if request.method == 'POST':
+            try:
+                service.create_academic_year(
+                    year=_required_int(request.form.get('year'), 'year'),
+                    name=_required_text(request.form.get('name'), 'Academic year name'),
+                    start_date=request.form.get('start_date', ''),
+                    end_date=request.form.get('end_date', ''),
+                    is_current=request.form.get('is_current') == 'on',
+                )
+                flash('Academic year created successfully.', 'success')
+            except (ValueError, ValidationError) as exc:
+                flash(str(exc), 'error')
+            except Exception:
+                current_app.logger.exception('Failed to create academic year.')
+                flash('Unable to create the academic year. Please review the details and try again.', 'error')
+            return redirect(url_for('classes.manage_academic_years'))
+
+        years = service.get_all_academic_years()
+        return render_template('academic_years.html', years=years)
+    finally:
+        connection.close()
+
+@classes_bp.route('/admin/academic-years/<int:academic_year_id>/set-current', methods=['POST'])
+@login_required
+@admin_required
+def set_current_academic_year(academic_year_id):
+    connection = get_db_connection()
+    try:
+        service = ClassManagementService(connection)
+        try:
+            service.set_current_academic_year(academic_year_id)
+            flash('Current academic year updated successfully.', 'success')
+        except ValidationError as exc:
+            flash(str(exc), 'error')
+        except Exception:
+            current_app.logger.exception('Failed to update current academic year.')
+            flash('Unable to update the current academic year. Please try again.', 'error')
+        return redirect(url_for('classes.manage_academic_years'))
     finally:
         connection.close()
 
@@ -213,6 +261,47 @@ def manage_class_subjects(class_id):
     connection.close()
     return render_template('manage_class_subjects.html', class_id=class_id, subjects=subjects, allocated_subject_ids=allocated)
 
+
+@classes_bp.route('/admin/subjects', methods=['GET', 'POST'])
+@login_required
+@admin_required
+def manage_subjects():
+    connection = get_db_connection()
+    try:
+        service = ClassManagementService(connection)
+        if request.method == 'POST':
+            action = request.form.get('action')
+            try:
+                if action == 'create':
+                    service.create_subject(
+                        name=request.form.get('name'),
+                        code=request.form.get('code'),
+                    )
+                    flash('Subject created successfully.', 'success')
+                elif action == 'update':
+                    service.update_subject(
+                        subject_id=_required_int(request.form.get('subject_id'), 'subject_id'),
+                        name=request.form.get('name'),
+                        code=request.form.get('code'),
+                    )
+                    flash('Subject updated successfully.', 'success')
+                elif action == 'toggle':
+                    service.set_subject_active(
+                        subject_id=_required_int(request.form.get('subject_id'), 'subject_id'),
+                        active=request.form.get('active') == '1',
+                    )
+                    flash('Subject status updated. Existing class and exam history is preserved.', 'success')
+                else:
+                    raise ValueError('Choose a valid subject action.')
+            except (ValueError, ValidationError) as exc:
+                flash(str(exc), 'error')
+            return redirect(url_for('classes.manage_subjects'))
+
+        subjects = service.get_subjects(active_only=False)
+        return render_template('manage_subjects.html', subjects=subjects)
+    finally:
+        connection.close()
+
 @classes_bp.route('/admin/teacher/allocate', methods=['GET', 'POST'])
 @login_required
 @admin_required
@@ -239,14 +328,30 @@ def allocate_teacher():
         except Exception as e:
             flash(f'Error: {str(e)}', 'error')
 
+    teachers = service.get_active_teachers()
     context = {
         'years': service.get_all_academic_years(),
-        'teachers': service.get_active_teachers(),
+        'teachers': teachers,
+        'teacher_setup_needed': not teachers,
         'classes': service.get_active_classes(),
         'subjects': service.get_active_subjects()
     }
     connection.close()
     return render_template('allocate_teacher.html', **context)
+
+
+@classes_bp.route('/admin/teachers/history')
+@login_required
+@admin_required
+def teacher_assignment_history():
+    connection = get_db_connection()
+    try:
+        service = ClassManagementService(connection)
+        assignments = service.get_teacher_assignment_history()
+        return render_template('teacher_assignment_history.html', assignments=assignments)
+    finally:
+        connection.close()
+
 
 @classes_bp.route('/admin/get-teachers', methods=['GET'])
 @login_required

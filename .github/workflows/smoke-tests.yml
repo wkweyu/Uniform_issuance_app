@@ -2,7 +2,7 @@ name: Smoke Tests
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, develop, release/rc1 ]
   pull_request:
     branches: [ main ]
   schedule:
@@ -13,18 +13,30 @@ on:
 jobs:
   smoke-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    env:
+      APP_ENV: development
+      ALLOW_LOCAL_MIGRATIONS: 'true'
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: schooluser
+      DB_PASSWORD: password
+      DB_NAME: schoolmngt_test
+      LOCAL_DB_HOST: 127.0.0.1
+      LOCAL_DB_PORT: 3306
+      LOCAL_DB_USER: schooluser
+      LOCAL_DB_NAME: schoolmngt_test
 
     services:
-      mysql:
-        image: mysql:8.0
+      mariadb:
+        image: mariadb:10.11.18
         env:
-          MYSQL_ROOT_PASSWORD: rootpassword
-          MYSQL_DATABASE: schoolmngt
-          MYSQL_USER: schooluser
-          MYSQL_PASSWORD: password
+          MARIADB_ROOT_PASSWORD: rootpassword
+          MARIADB_DATABASE: schoolmngt_test
+          MARIADB_USER: schooluser
+          MARIADB_PASSWORD: password
         options: >-
-          --health-cmd="mysqladmin ping"
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=5
@@ -44,47 +56,93 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Wait for MySQL to be ready
+      - name: Verify MariaDB identity and approve ephemeral target
         run: |
-          for i in {1..30}; do
-            mysql -h 127.0.0.1 -u schooluser -ppassword -e "SELECT 1" && break
-            echo "Waiting for MySQL... ($i/30)"
-            sleep 1
-          done
+          python3 - <<'PY'
+          import os
+          import time
+          import pymysql
+
+          for attempt in range(30):
+              try:
+                  with pymysql.connect(
+                      host=os.environ['DB_HOST'],
+                      port=int(os.environ['DB_PORT']),
+                      user=os.environ['DB_USER'],
+                      password=os.environ['DB_PASSWORD'],
+                      database=os.environ['DB_NAME'],
+                      connect_timeout=3,
+                  ) as connection:
+                      with connection.cursor() as cursor:
+                          cursor.execute('SELECT @@server_id, @@hostname')
+                          server_id, server_hostname = cursor.fetchone()
+                  with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env_file:
+                      env_file.write(f'LOCAL_DB_SERVER_ID={server_id}\n')
+                      env_file.write(f'LOCAL_DB_SERVER_HOSTNAME={server_hostname}\n')
+                  print(f'Approved ephemeral MariaDB identity: {server_hostname}, server_id={server_id}')
+                  break
+              except pymysql.MySQLError:
+                  if attempt == 29:
+                      raise
+                  print(f'Waiting for MariaDB... ({attempt + 1}/30)')
+                  time.sleep(2)
+          PY
 
       - name: Initialize database
-        env:
-          DB_HOST: 127.0.0.1
-          DB_USER: schooluser
-          DB_PASSWORD: password
-          DB_NAME: schoolmngt
-          DB_PORT: 3306
         run: |
-          mysql -h $DB_HOST -u $DB_USER -p$DB_PASSWORD $DB_NAME < uniform_app_setup.sql || true
-          for migration in migrations/*.sql; do
-            echo "Applying $migration"
-            mysql -h $DB_HOST -u $DB_USER -p$DB_PASSWORD $DB_NAME < "$migration"
-          done
-          # Add test user: admin/admin123 with school DEFAULT
-          mysql -h $DB_HOST -u $DB_USER -p$DB_PASSWORD $DB_NAME << EOF
-          INSERT IGNORE INTO schools (id, name, code, is_active) VALUES (1, 'DEFAULT School', 'DEFAULT', 1);
-          INSERT IGNORE INTO users (userNo, username, pwd, access_flag, TA, school_id) 
-          VALUES (1, 'admin', 'admin123', 1, 1, 1);
-          EOF
+          python3 migrate_db.py
+          python3 migrate_db.py --status | tee /tmp/migration-status.txt
+          if [ ! -s /tmp/migration-status.txt ] || grep -qv '^APPLIED[[:space:]]' /tmp/migration-status.txt; then
+            echo "Migration status contains missing, pending, unverified, or drifted entries."
+            exit 1
+          fi
+          # Create an isolated smoke-test administrator with a per-run password.
+          python3 - <<'PY'
+          import os
+          import pymysql
+          import secrets
+
+          smoke_password = secrets.token_urlsafe(32)
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env_file:
+              env_file.write(f'SMOKE_TEST_PASSWORD={smoke_password}\n')
+          connection = pymysql.connect(
+              host=os.environ['DB_HOST'],
+              port=int(os.environ['DB_PORT']),
+              user=os.environ['DB_USER'],
+              password=os.environ['DB_PASSWORD'],
+              database=os.environ['DB_NAME'],
+          )
+          try:
+              with connection.cursor() as cursor:
+                  cursor.execute(
+                      "INSERT IGNORE INTO schools (id, name, code, is_active) "
+                      "VALUES (1, 'DEFAULT School', 'DEFAULT', 1)"
+                  )
+                  cursor.execute(
+                      "INSERT IGNORE INTO users "
+                      "(userNo, username, pwd, access_flag, TA, school_id) "
+                      "VALUES (1, 'admin', %s, 1, 1, 1)",
+                      (smoke_password,),
+                  )
+              connection.commit()
+          finally:
+              connection.close()
+          PY
 
       - name: Start Flask app
         env:
           FLASK_ENV: development
-          DB_HOST: 127.0.0.1
-          DB_USER: schooluser
-          DB_PASSWORD: password
-          DB_NAME: schoolmngt
-          DB_PORT: 3306
-          SKIP_DB_ENV_CHECK: 1
         run: |
           python3 app.py > /tmp/app.log 2>&1 &
-          sleep 5
-          curl -s http://127.0.0.1:5000/health | grep -q '"status":"healthy"' && echo "App is healthy" || (cat /tmp/app.log && exit 1)
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:5000/health | grep -q '"status":"healthy"'; then
+              echo "App is healthy"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/app.log
+          exit 1
 
       - name: Run smoke tests
         env:
@@ -93,7 +151,7 @@ jobs:
           python3 smoke_tests.py \
             --base-url http://127.0.0.1:5000 \
             --username admin \
-            --password admin123 \
+            --password "$SMOKE_TEST_PASSWORD" \
             --school-code DEFAULT \
             --timeout 10
 
@@ -108,4 +166,4 @@ jobs:
       - name: Report status
         if: always()
         run: |
-          echo "✅ Smoke tests completed"
+          echo "Migration and application smoke checks completed"

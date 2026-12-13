@@ -902,7 +902,9 @@ class PayrollService:
     def get_employees(self, active_only: bool = True) -> List[Dict]:
         sql = ("SELECT pe.*, s.surname, s.firstname, s.initials, s.phone1, s.phone2 "
                "FROM payroll_employees pe "
-               "LEFT JOIN staff s ON pe.staff_id = s.staffID "
+               "LEFT JOIN staff s ON "
+               "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+               "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci "
                "WHERE pe.school_id = %s")
         if active_only:
             sql += " AND pe.is_active = 1"
@@ -931,6 +933,90 @@ class PayrollService:
         emp['pending_adjustments'] = self.cursor.fetchall()
         return emp
 
+    def get_staff_not_on_payroll(self) -> List[Dict]:
+        self.cursor.execute(
+            "SELECT s.staffID, s.surname, s.firstname, s.initials, ss.job_title "
+            "FROM school_staff ss "
+            "JOIN staff s ON "
+            "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(ss.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci "
+            "LEFT JOIN payroll_employees pe "
+            "ON pe.school_id = ss.school_id AND "
+            "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(ss.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci "
+            "WHERE ss.school_id = %s AND ss.status = 'active' AND pe.id IS NULL "
+            "ORDER BY s.surname, s.firstname, ss.staff_id",
+            (self.school_id,),
+        )
+        return self.cursor.fetchall()
+
+    def create_employee(
+        self,
+        staff_id: str,
+        basic_salary: Decimal,
+        salary_source: str = 'school',
+        govt_salary_pct: Decimal = ZERO,
+        kra_pin: str = None,
+        nhif_no: str = None,
+        nssf_no: str = None,
+        bank_name: str = None,
+        bank_branch: str = None,
+        bank_account: str = None,
+        effective_from=None,
+    ) -> int:
+        staff_id = (staff_id or '').strip()
+        if not staff_id or len(staff_id) > 12:
+            raise PayrollError("Select a valid staff member.")
+        if salary_source not in ('school', 'government', 'mixed'):
+            raise PayrollError("Invalid salary source.")
+        try:
+            basic_salary = Decimal(str(basic_salary))
+            govt_salary_pct = Decimal(str(govt_salary_pct or ZERO))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise PayrollError("Salary values must be valid numbers.") from exc
+        if not basic_salary.is_finite() or basic_salary < ZERO:
+            raise PayrollError("Basic salary must be a non-negative amount.")
+        if not govt_salary_pct.is_finite() or not ZERO <= govt_salary_pct <= Decimal('100'):
+            raise PayrollError("Government salary percentage must be between 0 and 100.")
+        if salary_source != 'mixed' and govt_salary_pct != ZERO:
+            raise PayrollError("Government salary percentage is only valid for mixed salary.")
+
+        self.cursor.execute(
+            "SELECT staff_id FROM school_staff "
+            "WHERE school_id = %s AND staff_id = %s AND status = 'active'",
+            (self.school_id, staff_id),
+        )
+        if not self.cursor.fetchone():
+            raise PayrollError("Staff member is not actively employed by this school.")
+        self.cursor.execute(
+            "SELECT id FROM payroll_employees WHERE school_id = %s AND staff_id = %s",
+            (self.school_id, staff_id),
+        )
+        if self.cursor.fetchone():
+            raise PayrollError("This staff member already has a payroll profile at this school.")
+
+        if effective_from:
+            try:
+                effective_from = date.fromisoformat(str(effective_from))
+            except ValueError as exc:
+                raise PayrollError("Effective date must be a valid date.") from exc
+        else:
+            effective_from = date.today()
+
+        self.cursor.execute(
+            "INSERT INTO payroll_employees "
+            "(school_id, staff_id, salary_source, govt_salary_pct, basic_salary, "
+            "kra_pin, nhif_no, nssf_no, bank_name, bank_branch, bank_account, "
+            "is_active, effective_from, created_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s)",
+            (
+                self.school_id, staff_id, salary_source, govt_salary_pct,
+                basic_salary, kra_pin, nhif_no, nssf_no, bank_name, bank_branch,
+                bank_account, effective_from, session.get('userNo', 0),
+            ),
+        )
+        self.connection.commit()
+        return self.cursor.lastrowid
 
     # 3. Generate voucher numbers
     from datetime import datetime
@@ -996,7 +1082,9 @@ class PayrollService:
             "SELECT pl.*, pe.staff_id, s.surname, s.firstname "
             "FROM payroll_lines pl "
             "JOIN payroll_employees pe ON pl.employee_id = pe.id "
-            "LEFT JOIN staff s ON pe.staff_id = s.staffID "
+            "LEFT JOIN staff s ON "
+            "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci "
             "WHERE pl.run_id = %s ORDER BY s.surname, s.firstname",
             (run_id,),
         )
@@ -1246,7 +1334,9 @@ class PayrollService:
             "SELECT pl.id, pl.gross_pay, pe.staff_id, s.surname, s.firstname "
             "FROM payroll_lines pl "
             "JOIN payroll_employees pe ON pl.employee_id = pe.id "
-            "LEFT JOIN staff s ON pe.staff_id = s.staffID "
+            "LEFT JOIN staff s ON "
+            "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci "
             "WHERE pl.run_id = %s",
             (run_id,)
         )
@@ -1470,7 +1560,9 @@ class PayrollService:
             "s.surname, s.firstname, s.initials, s.natID_ppNo "
             "FROM payroll_lines pl "
             "JOIN payroll_employees pe ON pl.employee_id = pe.id "
-            "LEFT JOIN staff s ON pe.staff_id = s.staffID "
+            "LEFT JOIN staff s ON "
+            "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci "
             "WHERE pl.run_id = %s AND pl.employee_id = %s",
             (run_id, employee_id),
         )
@@ -1501,7 +1593,9 @@ class PayrollService:
             "pl.housing_levy_employee, pl.housing_levy_employer, pl.net_pay "
             "FROM payroll_lines pl "
             "JOIN payroll_employees pe ON pl.employee_id = pe.id "
-            "LEFT JOIN staff s ON pe.staff_id = s.staffID "
+            "LEFT JOIN staff s ON "
+            "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci "
             "WHERE pl.run_id = %s ORDER BY s.surname",
             (run_id,),
         )
@@ -1513,7 +1607,9 @@ class PayrollService:
             "SELECT pl.*, pe.staff_id, s.surname, s.firstname "
             "FROM payroll_lines pl "
             "JOIN payroll_employees pe ON pl.employee_id = pe.id "
-            "LEFT JOIN staff s ON pe.staff_id = s.staffID "
+            "LEFT JOIN staff s ON "
+            "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci "
             "WHERE pl.run_id = %s AND pl.salary_source IN ('government','mixed') "
             "ORDER BY s.surname",
             (run_id,),
@@ -1702,7 +1798,9 @@ class PayrollService:
             "FROM payroll_votehead_allocations pva "
             "JOIN payroll_lines pl ON pva.payroll_line_id = pl.id "
             "JOIN payroll_employees pe ON pl.employee_id = pe.id "
-            "LEFT JOIN staff s ON pe.staff_id = s.staffID "
+            "LEFT JOIN staff s ON "
+            "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci "
             "JOIN payroll_voteheads v ON pva.votehead_id = v.id "
             "LEFT JOIN funds f ON pva.fund_id = f.id "
             "WHERE pl.run_id = %s AND pva.school_id = %s "
@@ -1995,7 +2093,9 @@ class PayrollService:
             "s.surname, s.firstname "
             "FROM payroll_lines pl "
             "JOIN payroll_employees pe ON pl.employee_id = pe.id "
-            "LEFT JOIN staff s ON pe.staff_id = s.staffID "
+            "LEFT JOIN staff s ON "
+            "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci "
             "WHERE pl.run_id = %s ORDER BY pe.bank_name, s.surname",
             (run_id,),
         )
@@ -2024,7 +2124,9 @@ class PayrollService:
             "SELECT pp.*, pe.staff_id, s.surname, s.firstname "
             "FROM payroll_payments pp "
             "JOIN payroll_employees pe ON pp.employee_id = pe.id "
-            "LEFT JOIN staff s ON pe.staff_id = s.staffID "
+            "LEFT JOIN staff s ON "
+            "CONVERT(pe.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci = "
+            "CONVERT(s.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci "
             "WHERE pp.run_id = %s AND pp.school_id = %s "
             "ORDER BY pp.bank_name, s.surname",
             (run_id, self.school_id),

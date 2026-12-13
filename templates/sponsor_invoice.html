@@ -1,0 +1,63 @@
+{% extends 'base_report.html' %}
+
+{% block report_title %}Sponsor Invoice {{ invoice.invoice_no }}{% endblock %}
+
+{% block content %}
+<div class="mb-6 flex items-center justify-between no-print">
+    <a href="{{ url_for('fees.manage_sponsor_invoices') }}" class="font-bold text-blue-600 hover:underline">Back to sponsor invoices</a>
+    <button onclick="window.print()" class="rounded bg-gray-800 px-4 py-2 text-sm font-bold text-white hover:bg-black">Print invoice</button>
+</div>
+
+<section class="rounded-xl border bg-white p-8 shadow-sm print:border-0 print:shadow-none">
+    <div class="mb-8 flex flex-col justify-between gap-4 border-b pb-6 sm:flex-row">
+        <div>
+            <p class="text-xs font-bold uppercase tracking-widest text-indigo-600">Consolidated fee invoice</p>
+            <h1 class="mt-2 text-3xl font-black text-gray-900">{{ invoice.sponsor_name }}</h1>
+            <p class="mt-2 text-sm text-gray-600">Invoice {{ invoice.invoice_no }}</p>
+        </div>
+        <div class="text-sm sm:text-right">
+            <p><span class="font-semibold">Academic year:</span> {{ invoice.academic_year }}</p>
+            <p><span class="font-semibold">Term:</span> {{ invoice.term_number }}</p>
+            <p><span class="font-semibold">Issued:</span> {{ invoice.issued_on }}</p>
+        </div>
+    </div>
+
+    <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-200 text-sm">
+            <thead class="bg-gray-50 text-left text-xs uppercase text-gray-500">
+                <tr>
+                    <th class="px-4 py-3">Admission number</th>
+                    <th class="px-4 py-3">Student</th>
+                    <th class="px-4 py-3">Fee item</th>
+                    <th class="px-4 py-3 text-right">Amount</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+                {% for item in invoice.items %}
+                <tr>
+                    <td class="px-4 py-3">{{ item.student_id }}</td>
+                    <td class="px-4 py-3">{{ item.FName }} {{ item.SName }}</td>
+                    <td class="px-4 py-3">{{ item.votehead_name or item.description }}</td>
+                    <td class="px-4 py-3 text-right">{{ item.amount | currency }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="4" class="px-4 py-8 text-center text-gray-500">This invoice has no line items.</td></tr>
+                {% endfor %}
+            </tbody>
+            <tfoot class="border-t-2 border-gray-800 font-bold">
+                <tr>
+                    <td colspan="3" class="px-4 py-4 text-right">Invoice total</td>
+                    <td class="px-4 py-4 text-right">{{ invoice.total_amount | currency }}</td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+</section>
+
+<style>
+@media print {
+    .no-print { display: none !important; }
+    body { background: white; }
+}
+</style>
+{% endblock %}

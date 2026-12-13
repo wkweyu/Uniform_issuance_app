@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-5xl mx-auto">
+    <a href="{{ url_for('staff.directory') }}" class="text-blue-700 hover:underline">&larr; Staff Directory</a>
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mt-3 mb-6">
+        <div>
+            <h1 class="text-2xl font-bold text-gray-800">{{ membership.surname or '' }} {{ membership.firstname or '' }}</h1>
+            <p class="text-gray-600">{{ membership.staff_id }}{% if membership.initials %} · {{ membership.initials }}{% endif %}</p>
+            <p class="text-sm text-gray-500">This view contains only this school's employment and payroll enrollment status.</p>
+        </div>
+        {% if membership.payroll_employee_id %}
+        <a href="{{ url_for('payroll.employee_detail', employee_id=membership.payroll_employee_id) }}" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-center">View Payroll Profile</a>
+        {% else %}
+        <a href="{{ url_for('payroll.employee_new', staff_id=membership.staff_id) }}" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-center">Enroll in Payroll</a>
+        {% endif %}
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section class="bg-white rounded-xl shadow p-6">
+            <h2 class="text-lg font-semibold mb-4">School Employment</h2>
+            <form method="post" action="{{ url_for('staff.update_employment', membership_id=membership.membership_id) }}" class="space-y-4">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div>
+                    <label class="block text-sm font-medium mb-1">Position</label>
+                    <input name="job_title" maxlength="128" value="{{ membership.job_title or '' }}" class="w-full border rounded-lg px-3 py-2">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium">Department</label>
+                    <input name="department" maxlength="100" value="{{ membership.department or '' }}" class="w-full border rounded-lg px-3 py-2">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium mb-1">Employment status</label>
+                    <select name="status" class="w-full border rounded-lg px-3 py-2">
+                        {% for status in ['active', 'inactive', 'terminated'] %}
+                        <option value="{{ status }}" {% if membership.status == status %}selected{% endif %}>{{ status|capitalize }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-sm font-medium mb-1">Start date</label>
+                        <input type="date" name="start_date" value="{{ membership.start_date.isoformat() if membership.start_date else '' }}" class="w-full border rounded-lg px-3 py-2">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-1">End date</label>
+                        <input type="date" name="end_date" value="{{ membership.end_date.isoformat() if membership.end_date else '' }}" class="w-full border rounded-lg px-3 py-2">
+                    </div>
+                </div>
+                <label class="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="is_teacher" {% if membership.is_teacher %}checked{% endif %}>
+                    Teaching staff
+                </label>
+                <button class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg">Save Employment</button>
+            </form>
+        </section>
+
+        <section class="bg-white rounded-xl shadow p-6">
+            <h2 class="text-lg font-semibold mb-2">Login Access</h2>
+            {% if membership.user_id %}
+                <p class="text-gray-700 mb-1">Linked account: <strong>{{ membership.username }}</strong></p>
+                <p class="text-sm text-gray-500 mb-4">Login status: {{ 'Active' if membership.user_active else 'Inactive' }}. Account access is scoped to this school.</p>
+                <form method="post" action="{{ url_for('staff.update_login_status', membership_id=membership.membership_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="active" value="{{ '0' if membership.user_active else '1' }}">
+                    <button class="px-4 py-2 rounded-lg {{ 'bg-red-100 text-red-800 hover:bg-red-200' if membership.user_active else 'bg-green-600 text-white hover:bg-green-700' }}">
+                        {{ 'Disable Login' if membership.user_active else 'Reactivate Login' }}
+                    </button>
+                </form>
+            {% else %}
+                <p class="text-sm text-gray-600 mb-4">No account is linked. A login is optional and receives no general module access. Teaching staff receive Classes and Exams access when linked.</p>
+                <form method="post" action="{{ url_for('staff.link_login', membership_id=membership.membership_id) }}" class="space-y-3 border-b pb-5 mb-5">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="login_action" value="create">
+                    <h3 class="font-medium">Create new login</h3>
+                    <input name="username" maxlength="32" required placeholder="Username" class="w-full border rounded-lg px-3 py-2">
+                    <input name="password" type="password" minlength="8" required placeholder="Temporary password (8+ characters)" class="w-full border rounded-lg px-3 py-2">
+                    <button class="bg-gray-800 hover:bg-gray-900 text-white px-4 py-2 rounded-lg">Create and Link</button>
+                </form>
+                <form method="post" action="{{ url_for('staff.link_login', membership_id=membership.membership_id) }}" class="space-y-3">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="login_action" value="link">
+                    <h3 class="font-medium">Link existing active school login</h3>
+                    <select name="user_id" required class="w-full border rounded-lg px-3 py-2">
+                        <option value="">Select account</option>
+                        {% for user in unlinked_users %}
+                        <option value="{{ user.userNo }}">{{ user.username }}</option>
+                        {% endfor %}
+                    </select>
+                    <button class="bg-gray-200 hover:bg-gray-300 px-4 py-2 rounded-lg">Link Existing Account</button>
+                </form>
+            {% endif %}
+        </section>
+
+        <section class="bg-white rounded-xl shadow p-6 lg:col-span-2">
+            <h2 class="text-lg font-semibold mb-2">Payroll</h2>
+            <p class="text-gray-600">
+                {% if membership.payroll_employee_id %}
+                    This school has a payroll profile. Salary, statutory, bank, and payment details remain school-specific.
+                {% else %}
+                    Not enrolled. Add the person explicitly from Payroll when ready; staff creation never creates payroll data.
+                {% endif %}
+            </p>
+            {% if not membership.payroll_employee_id %}
+            <a href="{{ url_for('payroll.employee_new', staff_id=membership.staff_id) }}" class="inline-block mt-3 text-indigo-700 hover:underline">Go to payroll enrollment</a>
+            {% endif %}
+        </section>
+
+        {% if session.get('is_super_admin') %}
+        <section class="bg-amber-50 border border-amber-200 rounded-xl p-6 lg:col-span-2">
+            <h2 class="text-lg font-semibold mb-2">Shared Identity (Super Admin)</h2>
+            <p class="text-sm text-gray-700 mb-4">Changes apply to all school memberships and are audited. National ID and bank fields are not editable here.</p>
+            <form method="post" action="{{ url_for('staff.update_global_identity', membership_id=membership.membership_id) }}" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input name="surname" maxlength="128" required value="{{ membership.surname or '' }}" placeholder="Last name" class="border rounded-lg px-3 py-2">
+                <input name="firstname" maxlength="128" required value="{{ membership.firstname or '' }}" placeholder="First name" class="border rounded-lg px-3 py-2">
+                <input name="initials" maxlength="128" value="{{ membership.initials or '' }}" placeholder="Initials" class="border rounded-lg px-3 py-2">
+                <input name="phone1" maxlength="16" value="{{ membership.phone1 or '' }}" placeholder="Phone" class="border rounded-lg px-3 py-2">
+                <input name="phone2" maxlength="16" value="{{ membership.phone2 or '' }}" placeholder="Alternate phone" class="border rounded-lg px-3 py-2">
+                <button class="bg-amber-700 hover:bg-amber-800 text-white px-4 py-2 rounded-lg md:col-span-2">Save Shared Identity</button>
+            </form>
+        </section>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

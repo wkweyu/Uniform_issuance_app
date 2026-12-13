@@ -4,6 +4,9 @@ from core.audit import audit_log
 from core.tenancy import require_current_school_id
 
 class StudentService:
+    _ADMISSION_NUMBER_LOCK_NAME = 'uniform_issuance_admission_number'
+    _ADMISSION_NUMBER_LOCK_TIMEOUT = 10
+
     def __init__(self, connection, school_id=None):
         self.connection = connection
         self.school_id = school_id or require_current_school_id()
@@ -27,7 +30,15 @@ class StudentService:
 
     def get_transport_routes(self):
         cursor = self.connection.cursor()
-        cursor.execute("SELECT id, name, amount FROM transport_routes WHERE is_active = TRUE AND school_id = %s ORDER BY name", (self.school_id,))
+        cursor.execute("""SELECT tr.id, tr.name, tr.amount FROM transport_routes tr
+            JOIN buses b ON b.id = tr.bus_id AND b.school_id = tr.school_id
+            JOIN school_staff ds ON ds.id=b.driver_membership_id AND ds.school_id=b.school_id
+            JOIN school_staff cds ON cds.id=b.co_driver_membership_id AND cds.school_id=b.school_id
+            WHERE tr.is_active = TRUE AND tr.school_id = %s AND b.active = 1
+              AND b.driver_membership_id<>b.co_driver_membership_id
+              AND LOWER(ds.status)='active' AND ds.is_teacher=0 AND LOWER(TRIM(COALESCE(ds.department,'')))='transport'
+              AND LOWER(cds.status)='active' AND cds.is_teacher=0 AND LOWER(TRIM(COALESCE(cds.department,'')))='transport'
+            ORDER BY tr.name""", (self.school_id,))
         return cursor.fetchall()
 
     def search_students(self, query, limit=15):
@@ -68,7 +79,7 @@ class StudentService:
                      p.nationalID as parent_id,
                      sg.name as student_group_name
             FROM studentinfo s
-            LEFT JOIN parentinfo p ON s.AdmNo = p.admno AND s.school_id = p.school_id
+            LEFT JOIN parentinfo p ON s.parentID = p.parentid AND s.school_id = p.school_id
                  LEFT JOIN student_groups sg ON s.student_group_id = sg.id AND s.school_id = sg.school_id
             WHERE s.AdmNo = %s AND s.school_id = %s
         """, (admno, self.school_id))
@@ -83,11 +94,19 @@ class StudentService:
                 CONCAT(COALESCE(s.FName, ''), ' ', COALESCE(s.MName, ''), ' ', COALESCE(s.SName, '')) as Fullname,
                 c.display_name as class_name,
                 tr.name as route_name,
-                tr.amount as route_amount
+                tr.amount as route_amount,
+                b.reg_no AS route_bus,
+                CONCAT_WS(' ', driver.firstname, driver.surname) AS route_driver,
+                CONCAT_WS(' ', codriver.firstname, codriver.surname) AS route_co_driver
             FROM studentinfo s
             LEFT JOIN class_allocation ca ON s.AdmNo = ca.student_id AND ca.is_current = TRUE AND s.school_id = ca.school_id
             LEFT JOIN classes c ON ca.class_id = c.classID AND ca.school_id = c.school_id
             LEFT JOIN transport_routes tr ON s.route_id = tr.id AND s.school_id = tr.school_id
+            LEFT JOIN buses b ON b.id = tr.bus_id AND b.school_id = tr.school_id
+            LEFT JOIN school_staff driver_membership ON driver_membership.id = b.driver_membership_id AND driver_membership.school_id = b.school_id
+            LEFT JOIN staff driver ON CONVERT(driver.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(driver_membership.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci
+            LEFT JOIN school_staff codriver_membership ON codriver_membership.id = b.co_driver_membership_id AND codriver_membership.school_id = b.school_id
+            LEFT JOIN staff codriver ON CONVERT(codriver.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(codriver_membership.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci
             WHERE s.AdmNo = %s AND s.school_id = %s
             """,
             (admno, self.school_id),
@@ -134,6 +153,59 @@ class StudentService:
         cursor = self.connection.cursor()
         cursor.execute("SELECT AdmNo FROM studentinfo WHERE AdmNo = %s AND school_id = %s", (admno, self.school_id))
         return cursor.fetchone() is not None
+
+    @staticmethod
+    def _lock_result_value(row, key):
+        if isinstance(row, dict):
+            return row.get(key)
+        if isinstance(row, (tuple, list)) and row:
+            return row[0]
+        return None
+
+    def _acquire_admission_number_lock(self, cursor):
+        cursor.execute(
+            "SELECT GET_LOCK(%s, %s) AS acquired",
+            (self._ADMISSION_NUMBER_LOCK_NAME, self._ADMISSION_NUMBER_LOCK_TIMEOUT),
+        )
+        if self._lock_result_value(cursor.fetchone(), 'acquired') != 1:
+            raise RuntimeError('Timed out while reserving a student admission number. Please retry.')
+
+    def _release_admission_number_lock(self, cursor):
+        cursor.execute(
+            "SELECT RELEASE_LOCK(%s) AS released",
+            (self._ADMISSION_NUMBER_LOCK_NAME,),
+        )
+        if self._lock_result_value(cursor.fetchone(), 'released') != 1:
+            raise RuntimeError('Could not release the student admission number lock.')
+
+    def _admission_number_exists_globally(self, cursor, admno):
+        cursor.execute("SELECT AdmNo FROM studentinfo WHERE AdmNo = %s LIMIT 1", (admno,))
+        return cursor.fetchone() is not None
+
+    def _generate_admission_number(self, cursor):
+        cursor.execute(
+            """
+            SELECT MAX(CAST(AdmNo AS DECIMAL(20, 0))) AS max_number
+            FROM studentinfo
+            WHERE school_id = %s AND AdmNo REGEXP '^[0-9]+$'
+            """,
+            (self.school_id,),
+        )
+        row = cursor.fetchone()
+        max_number = row.get('max_number') if isinstance(row, dict) else (row[0] if row else None)
+        if max_number is None:
+            raise ValueError(
+                "Enter a numeric admission number once to start this school's automatic sequence."
+            )
+
+        next_number = int(max_number) + 1
+        while len(str(next_number)) <= 20:
+            candidate = str(next_number)
+            if not self._admission_number_exists_globally(cursor, candidate):
+                return candidate
+            next_number += 1
+
+        raise ValueError('The next numeric admission number exceeds the supported 20-character limit.')
 
     def _assert_student_belongs_to_school(self, admno):
         if not self.check_admno_exists(admno):
@@ -224,7 +296,10 @@ class StudentService:
 
     def get_next_parent_id(self):
         cursor = self.connection.cursor()
-        cursor.execute("SELECT COALESCE(MAX(parentid), 0) + 1 as next_id FROM parentinfo WHERE school_id = %s", (self.school_id,))
+        # parentid is the table-wide primary key, not a tenant-scoped key.
+        # Admission and bulk-admission callers hold the shared advisory lock,
+        # so calculate the next ID across all schools while they serialize.
+        cursor.execute("SELECT COALESCE(MAX(parentid), 0) + 1 as next_id FROM parentinfo")
         return cursor.fetchone()['next_id']
 
     @audit_log('admit_student')
@@ -234,17 +309,28 @@ class StudentService:
         self._assert_student_group_belongs_to_school(student_data.get('student_group_id'))
 
         cursor = self.connection.cursor()
-        self.connection.begin()
+        self._acquire_admission_number_lock(cursor)
         try:
+            self.connection.begin()
+            admno = (student_data.get('admno') or '').strip()
+            if not admno:
+                admno = self._generate_admission_number(cursor)
+            elif len(admno) > 20:
+                raise ValueError('Admission number must be at most 20 characters.')
+
+            if self._admission_number_exists_globally(cursor, admno):
+                raise ValueError(f'Admission number {admno} already exists!')
+
             # Handle Parent
             final_parent_id = 0
-            if parent_data.get('phone1'):
-                existing_parent = self.get_parent_by_phone(parent_data['phone1'])
-                if existing_parent:
-                    final_parent_id = existing_parent['parentid']
-
-            if final_parent_id == 0:
-                final_parent_id = self.get_next_parent_id()
+            matched_guardian = None
+            if parent_data.get('pName'):
+                if parent_data.get('phone1'):
+                    matched_guardian = self.get_parent_by_phone(parent_data['phone1'])
+                    if matched_guardian:
+                        final_parent_id = matched_guardian['parentid']
+                if final_parent_id == 0:
+                    final_parent_id = self.get_next_parent_id()
 
             # Insert student
             cursor.execute("""
@@ -254,7 +340,7 @@ class StudentService:
                 )
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, NOW(), %s, %s)
             """, (
-                student_data['admno'], final_parent_id, student_data['fname'], student_data['mname'],
+                admno, final_parent_id, student_data['fname'], student_data['mname'],
                 student_data['lname'], student_data['gender'], student_data['dob'], student_data['birth_cert'],
                 student_data['religion'], student_data['boarding'], student_data['category'],
                 student_data.get('route_id'), student_data['alt_contact'], student_data['stream'],
@@ -265,7 +351,7 @@ class StudentService:
             if parent_data.get('pName'):
                 cursor.execute(
                     "SELECT parentid FROM parentinfo WHERE admno = %s AND school_id = %s LIMIT 1",
-                    (student_data['admno'], self.school_id)
+                    (admno, self.school_id)
                 )
                 existing_parent = cursor.fetchone()
                 if existing_parent:
@@ -276,30 +362,35 @@ class StudentService:
                     """, (
                         parent_data['pName'], parent_data['phone1'], parent_data['email'],
                         parent_data['nationalID'], parent_data['address'], parent_data['hometown'],
-                        student_data['admno'], self.school_id
+                        admno, self.school_id
                     ))
-                else:
+                elif not matched_guardian:
+                    # A phone match reuses the existing guardian row. The
+                    # child's parentID creates the sibling link; inserting a
+                    # second parentinfo row would duplicate its primary key.
                     cursor.execute("""
                         INSERT INTO parentinfo (parentid, admno, pName, phone1, email, nationalID, address, hometown, regDate, school_id)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), %s)
                     """, (
-                        final_parent_id, student_data['admno'], parent_data['pName'], parent_data['phone1'],
+                        final_parent_id, admno, parent_data['pName'], parent_data['phone1'],
                         parent_data['email'], parent_data['nationalID'], parent_data['address'],
                         parent_data['hometown'], self.school_id
                     ))
 
             # Class Allocation
-            self._sync_legacy_classallocation(cursor, student_data['admno'], class_id, academic_year_id)
+            self._sync_legacy_classallocation(cursor, admno, class_id, academic_year_id)
             cursor.execute("""
                 INSERT INTO class_allocation (student_id, class_id, academic_year_id, school_id, allocation_date, is_current)
                 VALUES (%s, %s, %s, %s, NOW(), TRUE)
-            """, (student_data['admno'], class_id, academic_year_id, self.school_id))
+            """, (admno, class_id, academic_year_id, self.school_id))
 
             self.connection.commit()
-            return True
+            return admno
         except Exception as e:
             self.connection.rollback()
             raise e
+        finally:
+            self._release_admission_number_lock(cursor)
 
     @audit_log('update_student')
     def update_student(self, admno, student_data, parent_data, class_id, academic_year_id):
@@ -494,7 +585,7 @@ class StudentService:
     def get_enrolled_subjects(self, admno):
         cursor = self.connection.cursor()
         cursor.execute("""
-            SELECT s.subjName as subject_name, s.code as subject_code, ss.enrollment_date
+            SELECT s.subjectName as subject_name, s.code as subject_code, ss.enrollment_date
             FROM student_subjects ss
             JOIN subjects s ON ss.subject_id = s.subjectNo AND ss.school_id = s.school_id
             JOIN class_allocation ca ON ss.class_allocation_id = ca.id AND ss.school_id = ca.school_id
@@ -508,7 +599,7 @@ class StudentService:
             SELECT s.AdmNo, s.FName, s.MName, s.SName as LName,
                    COALESCE(c_current.display_name, c_legacy.class_name) as class_name
             FROM studentinfo s
-            JOIN parentinfo p ON s.AdmNo = p.admno AND s.school_id = p.school_id
+            JOIN parentinfo p ON s.parentID = p.parentid AND s.school_id = p.school_id
             LEFT JOIN class_allocation modern_ca ON s.AdmNo = modern_ca.student_id AND modern_ca.is_current = TRUE AND s.school_id = modern_ca.school_id
             LEFT JOIN classes c_current ON modern_ca.class_id = c_current.classID AND modern_ca.school_id = c_current.school_id
             LEFT JOIN classallocation legacy_ca ON s.AdmNo = legacy_ca.AdmNo AND s.school_id = legacy_ca.school_id
@@ -567,7 +658,7 @@ class StudentService:
                     SEPARATOR '||'
                 ) AS children_concat
             FROM parentinfo p
-            LEFT JOIN studentinfo s ON p.admno = s.AdmNo AND p.school_id = s.school_id
+            LEFT JOIN studentinfo s ON p.parentid = s.parentID AND p.school_id = s.school_id
             WHERE p.school_id = %s
         """
 
@@ -635,7 +726,7 @@ class StudentService:
             SELECT s.AdmNo, s.FName, s.MName, s.SName as LName,
                    COALESCE(c_current.display_name, c_legacy.class_name) as class_name
             FROM studentinfo s
-            JOIN parentinfo p ON s.AdmNo = p.admno AND s.school_id = p.school_id
+            JOIN parentinfo p ON s.parentID = p.parentid AND s.school_id = p.school_id
             LEFT JOIN class_allocation modern_ca ON s.AdmNo = modern_ca.student_id AND modern_ca.is_current = TRUE AND s.school_id = modern_ca.school_id
             LEFT JOIN classes c_current ON modern_ca.class_id = c_current.classID AND modern_ca.school_id = c_current.school_id
             LEFT JOIN classallocation legacy_ca ON s.AdmNo = legacy_ca.AdmNo AND s.school_id = legacy_ca.school_id
@@ -719,7 +810,16 @@ class StudentService:
 
     def get_transport_route_by_id(self, route_id):
         cursor = self.connection.cursor()
-        cursor.execute("SELECT name, amount FROM transport_routes WHERE id = %s AND school_id = %s", (route_id, self.school_id))
+        cursor.execute("""SELECT tr.name, tr.amount, b.reg_no AS bus_reg_no,
+            CONCAT_WS(' ', d.firstname, d.surname) AS driver_name,
+            CONCAT_WS(' ', cd.firstname, cd.surname) AS co_driver_name
+            FROM transport_routes tr JOIN buses b ON b.id=tr.bus_id AND b.school_id=tr.school_id
+            LEFT JOIN school_staff ds ON ds.id=b.driver_membership_id AND ds.school_id=b.school_id
+            LEFT JOIN staff d ON CONVERT(d.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(ds.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci
+            LEFT JOIN school_staff cds ON cds.id=b.co_driver_membership_id AND cds.school_id=b.school_id
+            LEFT JOIN staff cd ON CONVERT(cd.staffID USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(cds.staff_id USING utf8mb4) COLLATE utf8mb4_unicode_ci
+            WHERE tr.id = %s AND tr.school_id = %s AND tr.is_active=1 AND b.active=1
+            AND b.driver_membership_id IS NOT NULL AND b.co_driver_membership_id IS NOT NULL""", (route_id, self.school_id))
         return cursor.fetchone()
 
     def get_or_create_votehead(self, name, description):
@@ -769,10 +869,14 @@ class StudentService:
         for i in range(len(admnos)):
             admno = admnos[i].strip()
             if not admno:
+                error_count += 1
                 continue
 
+            lock_acquired = False
             try:
-                if self.check_admno_exists(admno):
+                self._acquire_admission_number_lock(cursor)
+                lock_acquired = True
+                if self._admission_number_exists_globally(cursor, admno):
                     error_count += 1
                     continue
 
@@ -788,10 +892,11 @@ class StudentService:
 
                 p_phone = p_phones[i].strip() if i < len(p_phones) else ''
                 final_parent_id = 0
+                matched_guardian = None
                 if p_phone:
-                    existing_p = self.get_parent_by_phone(p_phone)
-                    if existing_p:
-                        final_parent_id = existing_p['parentid']
+                    matched_guardian = self.get_parent_by_phone(p_phone)
+                    if matched_guardian:
+                        final_parent_id = matched_guardian['parentid']
 
                 if final_parent_id == 0:
                     final_parent_id = self.get_next_parent_id()
@@ -840,7 +945,7 @@ class StudentService:
                             p_residencies[i] if i < len(p_residencies) else '',
                             admno, self.school_id
                         ))
-                    else:
+                    elif not matched_guardian:
                         cursor.execute("""
                             INSERT INTO parentinfo (parentid, admno, pName, phone1, email, nationalID, address, hometown, regDate, school_id)
                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW(), %s)
@@ -886,6 +991,9 @@ class StudentService:
                 self.connection.rollback()
                 error_count += 1
                 current_app.logger.error(f"Error importing {admno}: {str(e)}")
+            finally:
+                if lock_acquired:
+                    self._release_admission_number_lock(cursor)
 
         return success_count, error_count
 
@@ -933,7 +1041,7 @@ class StudentService:
     def get_available_subjects_for_class(self, class_id):
         cursor = self.connection.cursor()
         cursor.execute("""
-            SELECT s.subjectNo as id, s.code, s.subjName as name, cs.is_compulsory
+            SELECT s.subjectNo as id, s.code, s.subjectName as name, cs.is_compulsory
             FROM class_subjects cs
                         JOIN subjects s ON cs.subject_id = s.subjectNo AND cs.school_id = s.school_id
             WHERE cs.class_id = %s AND cs.is_active = TRUE

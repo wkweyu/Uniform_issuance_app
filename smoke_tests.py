@@ -10,10 +10,10 @@ Covers:
 5. Receipt printing/access
 
 Run locally:
-  python3 smoke_tests.py --base-url http://127.0.0.1:5000
+  python3 smoke_tests.py --base-url http://127.0.0.1:5000 --username "$SMOKE_TEST_USERNAME" --password "$SMOKE_TEST_PASSWORD"
 
 Run inside Docker:
-  docker-compose exec web python3 smoke_tests.py --base-url http://web:5000
+  docker-compose exec web python3 smoke_tests.py --base-url http://web:5000 --username "$SMOKE_TEST_USERNAME" --password "$SMOKE_TEST_PASSWORD"
 """
 
 import requests
@@ -24,7 +24,7 @@ from datetime import datetime
 
 
 class SmokeTestRunner:
-    def __init__(self, base_url="http://127.0.0.1:5000", username="admin", password="admin123", school_code="DEFAULT"):
+    def __init__(self, base_url="http://127.0.0.1:5000", *, username, password, school_code="DEFAULT"):
         self.base_url = base_url.rstrip("/")
         self.username = username
         self.password = password
@@ -210,8 +210,8 @@ class SmokeTestRunner:
 def main():
     parser = argparse.ArgumentParser(description="Smoke tests for Uniform Issuance App")
     parser.add_argument("--base-url", default="http://127.0.0.1:5000", help="Base URL of app (default: %(default)s)")
-    parser.add_argument("--username", default="admin", help="Test username (default: %(default)s)")
-    parser.add_argument("--password", default="admin123", help="Test password (default: %(default)s)")
+    parser.add_argument("--username", required=True, help="Test username")
+    parser.add_argument("--password", required=True, help="Test password")
     parser.add_argument("--school-code", default="DEFAULT", help="School code (default: %(default)s)")
     parser.add_argument("--timeout", type=int, default=30, help="Request timeout in seconds (default: %(default)s)")
     args = parser.parse_args()

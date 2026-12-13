@@ -53,7 +53,8 @@ def manage_buses():
                 'model': request.form.get('model') or request.form.get('make'),
                 'capacity': _required_int(request.form.get('capacity'), 'capacity'),
                 'current_mileage': _required_int(request.form.get('current_mileage'), 'current_mileage'),
-                'driver_name': request.form.get('driver_name')
+                'driver_membership_id': request.form.get('driver_membership_id'),
+                'co_driver_membership_id': request.form.get('co_driver_membership_id')
             }
             service.add_bus(data)
             flash("Bus added successfully.", "success")
@@ -61,8 +62,9 @@ def manage_buses():
         except Exception as e: flash(str(e), "error")
 
     buses = service.get_buses()
+    transport_staff = service.get_transport_staff()
     connection.close()
-    return render_template('manage_buses.html', buses=buses)
+    return render_template('manage_buses.html', buses=buses, transport_staff=transport_staff)
 
 @transport_bp.route('/fleet/edit_bus/<int:bus_id>', methods=['GET', 'POST'])
 @login_required
@@ -76,7 +78,8 @@ def edit_bus(bus_id):
                 'model': request.form.get('model') or request.form.get('make'),
                 'capacity': _required_int(request.form.get('capacity'), 'capacity'),
                 'current_mileage': _required_int(request.form.get('current_mileage'), 'current_mileage'),
-                'driver_name': request.form.get('driver_name')
+                'driver_membership_id': request.form.get('driver_membership_id'),
+                'co_driver_membership_id': request.form.get('co_driver_membership_id')
             }
             service.update_bus(bus_id, data)
             flash("Bus updated successfully.", "success")
@@ -85,8 +88,9 @@ def edit_bus(bus_id):
         except Exception as e: flash(str(e), "error")
 
     bus = service.get_bus_by_id(bus_id)
+    transport_staff = service.get_transport_staff()
     connection.close()
-    return render_template('edit_bus.html', bus=bus)
+    return render_template('edit_bus.html', bus=bus, transport_staff=transport_staff)
 
 @transport_bp.route('/fleet/delete_bus/<int:bus_id>', methods=['POST'])
 @login_required
@@ -199,7 +203,7 @@ def transport_assignments():
     try:
         if request.method == 'POST':
             try:
-                admno = _required_int(request.form.get('admno'), 'admno')
+                admno = _required_text(request.form.get('admno'), 'admno')
                 route_id = _required_int(request.form.get('route_id'), 'route_id')
                 user_id = session.get('userNo', 1)
                 service.assign_student_transport(admno=admno, route_id=route_id, user_id=user_id)
@@ -213,7 +217,7 @@ def transport_assignments():
         route_id = request.args.get('route_id')
         search_query = (request.args.get('q') or request.args.get('search') or '').strip()
         route_id_int = int(route_id) if route_id and route_id.isdigit() else None
-        routes = service.get_routes() or []
+        routes = [r for r in (service.get_routes() or []) if r.get('crew_ready') and r.get('is_active')]
         assignments = service.get_transport_assignments(route_id=route_id_int, search_query=search_query) or []
         unassigned_students = service.get_unassigned_active_students() or []
         return render_template(
@@ -234,6 +238,21 @@ def transport_assignments():
             selected_route_id=None,
             search_query=''
         )
+    finally:
+        connection.close()
+
+@transport_bp.route('/fleet/search_transport_students')
+@login_required
+def search_transport_students():
+    connection = get_db_connection()
+    try:
+        students = TransportService(connection).get_unassigned_active_students(
+            request.args.get('q', ''), limit=100
+        )
+        return jsonify([{
+            'admno': str(student['AdmNo']), 'name': student['student_name'],
+            'class_name': student['class_name'], 'current_route': student['current_route_name'],
+        } for student in students])
     finally:
         connection.close()
 
@@ -300,7 +319,7 @@ def manage_transport_routes():
             except Exception as e: flash(str(e), "error")
 
         routes = service.get_routes() or []
-        buses = service.get_buses() or []
+        buses = [b for b in (service.get_buses() or []) if b.get('crew_ready')]
         return render_template('manage_routes.html', routes=routes, buses=buses)
     except Exception as e:
         flash(f"Error loading routes: {str(e)}", "error")

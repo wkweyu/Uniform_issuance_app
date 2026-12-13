@@ -37,7 +37,7 @@ class School(db.Model):
 class User(db.Model, TenantMixin):
     __tablename__ = 'users'
     userNo = db.Column(db.Integer, primary_key=True)
-    StaffID = db.Column(db.String(6))
+    StaffID = db.Column(db.String(12))
     username = db.Column(db.String(32))
     pwd = db.Column(db.String(32), default='123456')
     domainID = db.Column(db.Integer)

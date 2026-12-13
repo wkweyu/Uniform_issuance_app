@@ -1,8 +1,11 @@
 import os
 import pymysql
+import getpass
 import urllib.parse as urlparse
 from werkzeug.security import generate_password_hash
 import config
+
+MIN_ADMIN_PASSWORD_LENGTH = 12
 
 # Fetch DB credentials from environment
 DATABASE_URL = os.environ.get('DATABASE_URL') or os.environ.get('DB_HOST')
@@ -23,9 +26,31 @@ else:
     DB_NAME = os.environ.get('DB_NAME', getattr(config, 'DB_NAME', 'schoolmngt'))
     DB_PORT = int(os.environ.get('DB_PORT', getattr(config, 'DB_PORT', 3306)))
 
-def create_admin():
+def _prompt_admin_password():
+    password = getpass.getpass("Enter admin password: ")
+    confirmation = getpass.getpass("Confirm admin password: ")
+    if password != confirmation:
+        raise ValueError("Passwords do not match.")
+    if len(password) < MIN_ADMIN_PASSWORD_LENGTH:
+        raise ValueError(
+            f"Admin password must be at least {MIN_ADMIN_PASSWORD_LENGTH} characters."
+        )
+    return password
+
+
+def create_admin(password=None):
     if not DB_HOST or DB_HOST == 'localhost' and 'RENDER' in os.environ:
         print("ERROR: DB_HOST is not set correctly for Render environment.")
+        return
+
+    try:
+        password = _prompt_admin_password() if password is None else password
+        if len(password) < MIN_ADMIN_PASSWORD_LENGTH:
+            raise ValueError(
+                f"Admin password must be at least {MIN_ADMIN_PASSWORD_LENGTH} characters."
+            )
+    except ValueError as exc:
+        print(f"ERROR: {exc}")
         return
 
     print(f"Connecting to {DB_HOST} on port {DB_PORT} as {DB_USER}...")
@@ -50,7 +75,6 @@ def create_admin():
         
         with conn.cursor() as cursor:
             username = "admin"
-            password = "admin_password123" # CHANGE THIS LATER
             hashed_pw = generate_password_hash(password)
             
             # Check if user exists
@@ -67,7 +91,7 @@ def create_admin():
             """
             cursor.execute(sql, (username, hashed_pw, 1, 1, 'ADMIN-001'))
             conn.commit()
-            print(f"SUCCESS: Admin user '{username}' created with password '{password}'")
+            print(f"SUCCESS: Admin user '{username}' created.")
             
     except Exception as e:
         print(f"ERROR: {e}")

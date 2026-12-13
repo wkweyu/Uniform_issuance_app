@@ -46,6 +46,28 @@ def finance_dashboard():
     finally:
         connection.close()
 
+
+@finance_bp.route('/admin/finance/accounts', methods=['POST'])
+@login_required
+@admin_required
+def create_finance_account():
+    connection = get_db_connection()
+    service = FinanceService(connection)
+    try:
+        service.create_account(
+            code=request.form.get('code'),
+            name=request.form.get('name'),
+            type=request.form.get('type'),
+            parent_id=_parse_optional_int(request.form.get('parent_id'), 'parent_id'),
+        )
+        flash("Account created successfully.", "success")
+    except (ValueError, FinanceError) as e:
+        flash(str(e), "error")
+    finally:
+        connection.close()
+    return redirect(url_for('finance.finance_dashboard'))
+
+
 @finance_bp.route('/admin/finance/vouchers', methods=['GET', 'POST'])
 @login_required
 @admin_required

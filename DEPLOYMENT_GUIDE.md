@@ -2,7 +2,7 @@
 
 ## Executive Summary
 
-The application includes authentication, admin authorization, Flask-WTF CSRF protection, and the school-scoped exam access and audit work documented below. Focused exam tests pass, but no production-equivalent MySQL database was available to verify the new migrations.
+The application includes authentication, admin authorization, Flask-WTF CSRF protection, and the school-scoped exam access and audit work documented below. A successful production-equivalent MariaDB migration run has not yet been verified.
 
 **Release status**: Do not treat this guide as a production-readiness certification. Run the ordered migrations and regression checks against a staging database and verify the target schema before deployment.
 
@@ -24,31 +24,36 @@ Successfully installed Flask-WTF-1.2.2 wtforms-3.2.1
 ```
 
 ### 2. Run Database Migrations
-Set `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` for the target environment, then run the ordered migration runner against a staging or production-equivalent database first:
+Set `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` for the target environment. For a fresh local development database, point these variables to an empty database dedicated to local testing. Review the target identity and schema before applying changes:
 
 ```bash
+python3 migrate_db.py --inspect
 python3 migrate_db.py
 ```
 
-The runner records `schema.sql`, each completed migration, and its SHA-256 checksum. It skips only matching files on later runs, fails closed if an applied file has changed, and never records a failed file. For diagnostics on an existing database, process every pending migration and still receive a non-zero exit on any failure:
+Do not point a local development checkout at production. Use a disposable local database or staging first, and take and verify a backup before any existing database upgrade.
 
-```bash
-python3 migrate_db.py --continue-on-error
-```
+The runner records `schema.sql`, each completed migration, and its SHA-256 checksum. It skips only matching files on later runs, fails closed if an applied file has changed or is missing, and never records a failed file. A MariaDB advisory lock prevents two migration runners from applying concurrently. MariaDB/MySQL DDL may commit statement-by-statement, so a failed run must be inspected and repaired at the first failed statement before retrying.
 
-Inspect applied, pending, unverified, or drifted files without executing any migration:
+Inspect migration status without executing SQL or creating journal tables:
 
 ```bash
 python3 migrate_db.py --status
 ```
 
-After upgrading from a runner that recorded filenames without checksums, review `--status` and explicitly baseline only its `UNVERIFIED` entries before the next migration run:
+`--inspect` additionally prints the server/database identity and the tables,
+columns, indexes, foreign keys, and history. It omits credentials. Automatic
+baseline adoption and checksum backfill are disabled: file checksums and a
+table count cannot prove that a legacy schema matches the migration history.
+Unverified, missing, or drifted history requires an explicit reviewed recovery
+based on a backup and read-only schema inspection.
 
-```bash
-python3 migrate_db.py --backfill-checksums
-```
-
-This command records checksums for already-applied entries; it does not execute migration SQL.
+Ordered prerequisite migrations now include the exam/fee base required before
+014, procurement/finance tables before 016, fee payment and waiver tables before
+031, and transport routes before 055. `CREATE TABLE IF NOT EXISTS` preserves
+existing objects; it does not prove that a legacy table has the expected
+columns, indexes, or constraints. Verify existing schemas using `--inspect`
+and a staging upgrade before treating them as compatible.
 
 Do not use shell wildcard redirection such as `mysql < migrations/*.sql`; it does not reliably execute every migration file in order.
 
@@ -64,7 +69,11 @@ Migration `051_exam_import_batches.sql` adds atomic workbook-import batch record
 
 The component results are now included in class tabulation and report-card calculations. School-level analytics provide eligible-cohort subject statistics and downloadable class, subject, stream, and top-learner CSV views; each analytics export is audit logged, and text cells are protected against spreadsheet formula injection. Subject statistics use eligible learners as the denominator, count absent/missing outcomes as zero, and retain their separate completion counts. Pass percentages are intentionally not shown until the school configures a pass threshold.
 
-The application still needs production-equivalent schema testing before release: no live database was available during development, so foreign-key compatibility, migration behavior, and runtime behavior against each supported school schema remain unverified. Do not run these migrations directly against production without a successful staging run and a verified backup.
+The application still needs a successful fresh-install and data-preserving
+upgrade test against production-equivalent MariaDB before release. Foreign-key
+compatibility and runtime behavior against each supported school schema remain
+unverified. Do not run these migrations directly against production without a
+successful staging run and a verified backup.
 
 ### 3. Run the Application
 ```bash

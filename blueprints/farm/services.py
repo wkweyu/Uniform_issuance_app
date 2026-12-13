@@ -477,6 +477,9 @@ class BusinessOperationsService:
                     "UPDATE business_expenses SET status = 'APPROVED', approved_by = %s WHERE id = %s AND school_id = %s",
                     (approver_id, expense_id, self.school_id)
                 )
+                if self.cursor.rowcount != 1:
+                    self.connection.rollback()
+                    return False
 
                 self.enqueue_accounting_event(
                     business_unit_id=expense['business_unit_id'],
@@ -493,6 +496,9 @@ class BusinessOperationsService:
 
         try:
             self.cursor.execute("UPDATE income_expenses SET status = 'APPROVED', approved_by = %s WHERE id = %s AND school_id = %s", (approver_id, expense_id, self.school_id))
+            if self.cursor.rowcount != 1:
+                self.connection.rollback()
+                return False
             self.connection.commit()
             return True
         except Exception:

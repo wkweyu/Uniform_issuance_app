@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="max-w-7xl mx-auto">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+        <div>
+            <h1 class="text-2xl font-bold text-gray-800">Staff Directory</h1>
+            <p class="text-gray-600 mt-1">School employment records, login links, and payroll enrollment status.</p>
+        </div>
+        <a href="{{ url_for('staff.new_staff') }}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-center">Add Staff Member</a>
+    </div>
+
+    <form method="get" class="bg-white rounded-lg shadow p-4 mb-5 flex gap-2">
+        <input type="search" name="q" value="{{ search }}" placeholder="Search staff ID, name, or job title"
+               class="flex-1 border border-gray-300 rounded-lg px-3 py-2">
+        <button class="bg-gray-800 text-white px-4 py-2 rounded-lg">Search</button>
+    </form>
+
+    <div class="bg-white shadow rounded-lg overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-200">
+            <thead class="bg-gray-50">
+                <tr>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">Staff</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">Position</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">Employment</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">Login</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase">Payroll</th>
+                    <th class="px-4 py-3"></th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+                {% for staff in staff_rows %}
+                <tr>
+                    <td class="px-4 py-3">
+                        <div class="font-medium text-gray-900">{{ staff.surname or '' }} {{ staff.firstname or '' }}</div>
+                        <div class="text-sm text-gray-500">{{ staff.staff_id }}{% if staff.phone1 %} · {{ staff.phone1 }}{% endif %}</div>
+                    </td>
+                    <td class="px-4 py-3 text-sm">{{ staff.job_title or ('Teacher' if staff.is_teacher else '—') }}{% if staff.department %}<div class="text-xs text-gray-500">{{ staff.department }}</div>{% endif %}</td>
+                    <td class="px-4 py-3 text-sm capitalize">{{ staff.status }}</td>
+                    <td class="px-4 py-3 text-sm">{{ staff.username or 'Not linked' }}</td>
+                    <td class="px-4 py-3 text-sm">
+                        {% if staff.payroll_employee_id %}
+                            {{ 'Enrolled' if staff.payroll_active else 'Inactive' }}
+                        {% else %}
+                            Not enrolled
+                        {% endif %}
+                    </td>
+                    <td class="px-4 py-3 text-right">
+                        <a class="text-blue-700 hover:underline" href="{{ url_for('staff.staff_detail', membership_id=staff.membership_id) }}">Manage</a>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">No staff records found for this school.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

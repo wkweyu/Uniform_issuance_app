@@ -134,13 +134,14 @@
     <form method="POST" action="{{ url_for('transport.transport_assignments') }}" class="p-6 space-y-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div>
-        <label class="block text-xs font-bold text-gray-500 uppercase mb-1 tracking-widest">Select Active Student (Not on Transport)</label>
+        <label class="block text-xs font-bold text-gray-500 uppercase mb-1 tracking-widest">Select Active Student by name or admission number</label>
+        <input id="transportStudentSearch" type="search" autocomplete="off" placeholder="Type student name or admission number" class="mb-2 w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm">
         <select name="admno" required class="w-full px-4 py-2.5 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm">
           <option value="">-- Choose Student --</option>
           {% for st in unassigned_students or [] %}
-            <option value="{{ st.AdmNo }}">#{{ st.AdmNo }} - {{ st.student_name }} ({{ st.class_name }})</option>
+            <option value="{{ st.AdmNo }}">#{{ st.AdmNo }} - {{ st.student_name }} ({{ st.class_name }}){% if st.current_route_name %} — Current route: {{ st.current_route_name }}{% endif %}</option>
           {% else %}
-            <option value="" disabled>No unassigned active students found</option>
+            <option value="" disabled>No active students found</option>
           {% endfor %}
         </select>
       </div>
@@ -155,12 +156,36 @@
       </div>
       <div class="bg-blue-50 border border-blue-100 p-3 rounded-xl text-xs text-blue-800 flex items-start space-x-2">
         <i class="fas fa-info-circle text-blue-500 mt-0.5"></i>
-        <span>Assigning a student to a route will set their category to <strong>Transport</strong> and automatically debit their Fee Ledger under the <strong>Transport</strong> votehead for the term.</span>
+        <span>Assigning or changing a route sets the category to <strong>Transport</strong> and posts a debit or credit for the difference in this term's Transport charge. A student can have one current route.</span>
       </div>
       <button type="submit" class="w-full bg-blue-600 text-white py-3 rounded-xl font-bold hover:bg-blue-700 transition">
-        Confirm Assignment &amp; Invoice
+        Confirm Assignment / Route Change
       </button>
     </form>
   </div>
 </div>
+<script>
+(() => {
+  const search = document.getElementById('transportStudentSearch');
+  const select = document.querySelector('#assignModal select[name="admno"]');
+  if (!search || !select) return;
+  let timer;
+  search.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const response = await fetch(`{{ url_for('transport.search_transport_students') }}?q=${encodeURIComponent(search.value)}`);
+        if (!response.ok) return;
+        const students = await response.json();
+        select.replaceChildren(new Option('-- Choose Student --', ''));
+        for (const student of students) {
+          const route = student.current_route ? ` — Current route: ${student.current_route}` : '';
+          select.add(new Option(`#${student.admno} - ${student.name} (${student.class_name})${route}`, student.admno));
+        }
+        if (!students.length) select.add(new Option('No matching active students found', '', true, true));
+      } catch (_) { /* Keep the current server-rendered options if search is unavailable. */ }
+    }, 200);
+  });
+})();
+</script>
 {% endblock %}

@@ -54,6 +54,15 @@
                     <label class="block text-gray-700 text-sm font-bold mb-2">Description</label>
                     <textarea name="description" rows="3" class="w-full px-3 py-2 border rounded focus:outline-none focus:ring-1 focus:ring-blue-500"></textarea>
                 </div>
+                <div class="mb-4">
+                    <label class="block text-gray-700 text-sm font-bold mb-2">Income Account (optional)</label>
+                    <select name="finance_account_id" class="w-full px-3 py-2 border rounded">
+                        <option value="">Not mapped</option>
+                        {% for account in finance_accounts %}
+                        <option value="{{ account.id }}">{{ account.code }} - {{ account.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
                 <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded transition">
                     Create Votehead
                 </button>
@@ -67,6 +76,7 @@
                     <tr>
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Votehead</th>
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Group</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Income Account</th>
                         <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Priority</th>
                         <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">Rule</th>
                         <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
@@ -82,6 +92,9 @@
                         <td class="px-6 py-4 text-sm text-gray-500">
                             {{ v.group_name or 'All' }}
                         </td>
+                        <td class="px-6 py-4 text-sm text-gray-500">
+                            {% if v.finance_account_id %}{{ v.finance_account_code }} - {{ v.finance_account_name }}{% else %}Not mapped{% endif %}
+                        </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700 font-mono text-center font-bold">{{ v.priority }}</td>
                         <td class="px-6 py-4 text-sm text-center">
                             {% if v.is_mandatory %}
@@ -96,7 +109,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="5" class="px-6 py-4 text-center text-gray-500 italic">No voteheads defined yet.</td>
+                        <td colspan="6" class="px-6 py-4 text-center text-gray-500 italic">No voteheads defined yet.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -148,6 +161,15 @@
                 </label>
             </div>
             <div class="mb-4">
+                <label class="block text-gray-700 text-sm font-bold mb-2">Income Account (optional)</label>
+                <select id="edit_finance_account_id" name="finance_account_id" class="w-full px-3 py-2 border rounded">
+                    <option value="">Not mapped</option>
+                    {% for account in finance_accounts %}
+                    <option value="{{ account.id }}">{{ account.code }} - {{ account.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="mb-4">
                 <label class="block text-gray-700 text-sm font-bold mb-2">Description</label>
                 <textarea id="edit_description" name="description" rows="3" class="w-full px-3 py-2 border rounded focus:outline-none focus:ring-1 focus:ring-blue-500"></textarea>
             </div>
@@ -166,6 +188,7 @@ function openEditModal(votehead) {
     document.getElementById('edit_code').value = votehead.code || '';
     document.getElementById('edit_priority').value = votehead.priority;
     document.getElementById('edit_group_id').value = votehead.applicable_student_group_id || '';
+    document.getElementById('edit_finance_account_id').value = votehead.finance_account_id || '';
     document.getElementById('edit_is_mandatory').checked = Boolean(votehead.is_mandatory);
     document.getElementById('edit_is_active').checked = Boolean(votehead.is_active);
     document.getElementById('edit_description').value = votehead.description || '';
