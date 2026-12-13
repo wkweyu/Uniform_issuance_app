@@ -26,4 +26,10 @@ backup_*.sql
 
 # Static build outputs
 /static/
+!/static/
+/static/*
+!/static/images/
+/static/images/*
+!/static/images/skooltrackpro-logo.webp
+!/static/images/skooltrackpro-favicon.png
 /Uniform_issuance_app-main/
