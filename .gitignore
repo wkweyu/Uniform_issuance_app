@@ -32,4 +32,6 @@ backup_*.sql
 /static/images/*
 !/static/images/skooltrackpro-logo.webp
 !/static/images/skooltrackpro-favicon.png
+!/static/css/
+!/static/css/student-erp.css
 /Uniform_issuance_app-main/

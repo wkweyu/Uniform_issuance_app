@@ -1,17 +1,16 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="max-w-4xl mx-auto px-4 py-8">
-  <div class="mb-10 text-center">
-    <div class="inline-flex items-center justify-center w-20 h-20 bg-green-100 text-green-600 rounded-3xl mb-4 shadow-sm">
-      <i class="fas fa-file-excel text-3xl"></i>
+<div class="student-page student-page--narrow">
+  <div class="student-page-header">
+    <div>
+      <h1 class="student-page-title"><i class="fas fa-file-csv mr-2" aria-hidden="true"></i>Bulk Student Intake</h1>
+      <p class="student-page-description">Upload a CSV file to admit multiple students at once.</p>
     </div>
-    <h1 class="text-4xl font-extrabold text-gray-900 tracking-tight">Bulk Student Intake</h1>
-    <p class="text-gray-500 mt-2 text-lg">Upload a CSV file to admit multiple students at once.</p>
   </div>
 
-  <div class="bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden">
-    <div class="p-8 border-b border-gray-50">
+  <div class="student-card overflow-hidden">
+    <div class="p-5 border-b border-gray-100">
       <h2 class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4">Step 1: Download Template</h2>
       <p class="text-sm text-gray-600 mb-4">Ensure your CSV file matches our structure to prevent import errors.</p>
       <a href="{{ url_for('static', filename='templates/student_import_template.csv') }}" class="inline-flex items-center text-blue-600 font-bold hover:underline">
@@ -19,16 +18,16 @@
       </a>
     </div>
 
-    <form method="POST" enctype="multipart/form-data" class="p-8">
+    <form method="POST" enctype="multipart/form-data" class="student-form p-5">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      
+
       <div class="space-y-6">
         <div>
           <h2 class="text-xs font-bold text-gray-400 uppercase tracking-widest mb-4">Step 2: Upload File</h2>
-          <div class="relative group">
-            <input type="file" name="file" id="fileInput" accept=".csv" required 
+          <div class="relative group student-upload">
+            <input type="file" name="file" id="fileInput" accept=".csv" required aria-label="Upload student CSV file"
                    class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10">
-            <div class="border-2 border-dashed border-gray-200 rounded-2xl p-12 text-center group-hover:border-blue-400 group-hover:bg-blue-50/50 transition">
+            <div aria-hidden="true" class="border-2 border-dashed border-gray-200 rounded-2xl p-8 text-center group-hover:border-blue-400 group-hover:bg-blue-50/50 transition">
               <i class="fas fa-cloud-upload-alt text-4xl text-gray-300 mb-4 group-hover:text-blue-500"></i>
               <p class="text-gray-500 font-medium" id="fileNameDisplay">Click or drag CSV file here</p>
               <p class="text-[10px] text-gray-400 mt-2">Maximum file size: 5MB</p>
@@ -37,10 +36,10 @@
         </div>
 
         <div class="pt-6 border-t border-gray-50 flex gap-4">
-          <button type="submit" class="flex-1 py-4 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition font-bold shadow-lg shadow-blue-200">
+          <button type="submit" class="student-btn student-btn--primary flex-1">
             <i class="fas fa-search-plus mr-2"></i> Preview & Validate Data
           </button>
-          <a href="{{ url_for('students.admit_student') }}" class="flex-1 py-4 bg-gray-50 text-gray-500 rounded-xl hover:bg-gray-100 transition font-bold text-center">
+          <a href="{{ url_for('students.admit_student') }}" class="student-btn student-btn--secondary flex-1">
             Back to Manual Admission
           </a>
         </div>
@@ -48,7 +47,7 @@
     </form>
   </div>
 
-  <div class="mt-8 bg-blue-50 rounded-2xl p-6 border border-blue-100">
+  <div class="student-card mt-4 p-4">
     <h3 class="font-bold text-blue-800 flex items-center mb-3">
       <i class="fas fa-check-double mr-2"></i> The Validation Process
     </h3>

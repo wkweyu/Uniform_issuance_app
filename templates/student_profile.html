@@ -3,6 +3,18 @@
 {% block title %}Student Profile: {{ student.FName }} {{ student.SName }} - School Management System{% endblock %}
 
 {% block content %}
+{% macro display_profile_value(value) -%}
+    {% if value is none or value|string|trim == '' or value|string|trim == '-' %}Not recorded{% else %}{{ value }}{% endif %}
+{%- endmacro %}
+{% macro display_profile_date(value) -%}
+    {% if value is none or value == '' or value == '-' %}Not recorded
+    {% elif value.strftime is defined %}{{ value.strftime('%d %b %Y') }}
+    {% elif value|string|length >= 10 and (value|string)[4:5] == '-' and (value|string)[7:8] == '-' %}
+        {% set date_parts = (value|string)[:10].split('-') %}
+        {% set month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] %}
+        {% if date_parts[1]|int >= 1 and date_parts[1]|int <= 12 %}{{ date_parts[2] }} {{ month_names[date_parts[1]|int - 1] }} {{ date_parts[0] }}{% else %}{{ value }}{% endif %}
+    {% else %}{{ value }}{% endif %}
+{%- endmacro %}
 <style>
     /* Dedicated Formal Print Sheet */
     @media print {
@@ -33,7 +45,7 @@
 </style>
 
 <!-- WEB UI STUDENT PROFILE -->
-<div class="print-hide max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+<div class="print-hide student-page student-profile">
     <!-- Breadcrumbs & Quick Action Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <nav class="flex text-sm text-gray-500" aria-label="Breadcrumb">
@@ -45,22 +57,22 @@
                 <li class="font-bold text-gray-900">#{{ student.AdmNo }} {{ student.FName }} {{ student.SName }}</li>
             </ol>
         </nav>
-        <div class="flex items-center space-x-2">
-            <button onclick="window.print()" class="px-4 py-2 bg-gray-900 text-white text-xs font-semibold rounded-xl hover:bg-black transition shadow-sm">
+        <div class="student-toolbar">
+            <button type="button" onclick="window.print()" class="student-btn student-btn--secondary">
                 <i class="fas fa-print mr-1.5"></i> Print Official Record Sheet
             </button>
-            <a href="{{ url_for('students.edit_student', admno=student.AdmNo) }}" class="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-xl hover:bg-blue-700 transition shadow-sm">
+            <a href="{{ url_for('students.edit_student', admno=student.AdmNo) }}" class="student-btn student-btn--primary">
                 <i class="fas fa-edit mr-1.5"></i> Edit Profile
             </a>
         </div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+    <div class="grid grid-cols-1 lg:grid-cols-3 student-profile-grid">
         <!-- Left Column: Key Student Identity & Contact Card -->
         <div class="lg:col-span-1 space-y-6">
-            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-                <div class="h-32 bg-gradient-to-r from-blue-700 via-indigo-700 to-purple-800"></div>
-                <div class="px-6 pb-6 pt-0">
+            <div class="student-card overflow-hidden">
+                <div class="h-24 bg-blue-800"></div>
+                <div class="px-4 pb-4 pt-0">
                     <div class="relative flex justify-center -mt-12 mb-4">
                         <div class="w-24 h-20 bg-white rounded-2xl p-1.5 shadow-lg border border-gray-100">
                             <div class="w-full h-full bg-blue-50 text-blue-700 rounded-xl flex items-center justify-center font-black text-2xl">
@@ -79,9 +91,9 @@
                                 <i class="fas fa-venus-mars mr-1 text-slate-400 text-[10px]"></i> {{ 'Male' if student.Sex == 'M' else ('Female' if student.Sex == 'F' else (student.Sex or 'N/A')) }}
                             </span>
                             {% if student.blocked == 'YES' %}
-                                <span class="px-2.5 py-1 bg-red-100 text-red-800 rounded-md font-bold text-xs">Blocked</span>
+                                <span class="student-badge student-badge--danger">Blocked</span>
                             {% else %}
-                                <span class="px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-md font-bold text-xs">Active</span>
+                                <span class="student-badge student-badge--success">Active</span>
                             {% endif %}
                         </div>
                     </div>
@@ -107,7 +119,7 @@
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Category</span>
-                            <span class="font-bold text-gray-800">{{ student.category or 'Day' }}</span>
+                            <span class="font-bold text-gray-800">{{ student.category or 'Not recorded' }}</span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Transport Info</span>
@@ -117,11 +129,11 @@
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Academic Year</span>
-                            <span class="font-bold text-gray-800">{{ student.thisYear or (now.year if now is defined else '2026') }}</span>
+                            <span class="font-bold text-gray-800">{{ student.thisYear if student.thisYear is defined and student.thisYear is not none and student.thisYear != '' else 'Not recorded' }}</span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Admission Date</span>
-                            <span class="font-bold text-gray-700">{{ student.Date_Adm or '—' }}</span>
+                            <span class="font-bold text-gray-700">{{ display_profile_date(student.Date_Adm) }}</span>
                         </div>
                     </div>
 
@@ -143,38 +155,38 @@
             </div>
 
             <!-- Parent & Emergency Details Card -->
-            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
+            <div class="student-card student-profile-detail p-4">
                 <h3 class="font-bold text-gray-900 text-sm mb-4 flex items-center">
                     <i class="fas fa-users text-blue-600 mr-2"></i> Parent & Guardian Information
                 </h3>
                 <div class="space-y-3.5 text-xs">
                     <div>
                         <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Guardian Name</span>
-                        <span class="font-bold text-gray-900 text-sm">{{ student.parent_name or student.pName or 'Not Recorded' }}</span>
+                        <span class="font-bold text-gray-900 text-sm">{{ display_profile_value(student.parent_name if student.parent_name is defined and student.parent_name is not none and student.parent_name|string|trim != '' else student.pName) }}</span>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
                         <div>
                             <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Phone Number</span>
-                            <span class="font-mono font-bold text-blue-600">{{ student.parent_phone or student.phone1 or '—' }}</span>
+                            <span class="font-mono font-bold text-blue-600">{{ display_profile_value(student.parent_phone if student.parent_phone is defined and student.parent_phone is not none and student.parent_phone|string|trim != '' else student.phone1) }}</span>
                         </div>
                         <div>
                             <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">National ID</span>
-                            <span class="font-mono font-bold text-gray-800">{{ student.parent_id or student.nationalID or '—' }}</span>
+                            <span class="font-mono font-bold text-gray-800">{{ display_profile_value(student.parent_id if student.parent_id is defined and student.parent_id is not none and student.parent_id|string|trim != '' else student.nationalID) }}</span>
                         </div>
                     </div>
                     <div>
                         <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Email Address</span>
-                        <span class="font-medium text-gray-700">{{ student.parent_email or student.email or '—' }}</span>
+                        <span class="font-medium text-gray-700">{{ display_profile_value(student.parent_email if student.parent_email is defined and student.parent_email is not none and student.parent_email|string|trim != '' else student.email) }}</span>
                     </div>
                     <div>
                         <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Residence / Town</span>
-                        <span class="font-medium text-gray-700">{{ student.hometown or student.home_address or '—' }}</span>
+                        <span class="font-medium text-gray-700">{{ display_profile_value(student.hometown if student.hometown is defined and student.hometown is not none and student.hometown|string|trim != '' else student.home_address) }}</span>
                     </div>
                 </div>
             </div>
 
             <!-- Family & Siblings Card -->
-            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
+            <div class="student-card student-profile-detail p-4">
                 <h3 class="font-bold text-gray-900 text-sm mb-3 flex items-center">
                     <i class="fas fa-child text-indigo-600 mr-2"></i> Enrolled Family Siblings
                 </h3>
@@ -199,27 +211,27 @@
         <!-- Right Column: Navigation Tabs & Information Sections -->
         <div class="lg:col-span-2 space-y-6">
             <!-- Navigation Tabs Bar -->
-            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-1 flex overflow-x-auto space-x-1">
-                <button onclick="switchTab('academic')" id="tab-academic-btn" class="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition bg-blue-600 text-white shadow-sm whitespace-nowrap">
+            <div class="student-card student-profile-tabs" role="tablist" aria-label="Student profile sections">
+                <button type="button" role="tab" aria-selected="true" aria-controls="tab-academic" onclick="switchTab('academic')" id="tab-academic-btn" class="student-profile-tab">
                     <i class="fas fa-graduation-cap mr-1.5"></i> Academic
                 </button>
-                <button onclick="switchTab('fees')" id="tab-fees-btn" class="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition text-gray-600 hover:bg-gray-100 whitespace-nowrap">
+                <button type="button" role="tab" aria-selected="false" aria-controls="tab-fees" onclick="switchTab('fees')" id="tab-fees-btn" class="student-profile-tab">
                     <i class="fas fa-file-invoice-dollar mr-1.5 text-emerald-600"></i> Fee Statement
                 </button>
-                <button onclick="switchTab('uniform')" id="tab-uniform-btn" class="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition text-gray-600 hover:bg-gray-100 whitespace-nowrap">
+                <button type="button" role="tab" aria-selected="false" aria-controls="tab-uniform" onclick="switchTab('uniform')" id="tab-uniform-btn" class="student-profile-tab">
                     <i class="fas fa-shirt mr-1.5 text-indigo-600"></i> Uniforms
                 </button>
-                <button onclick="switchTab('subjects')" id="tab-subjects-btn" class="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition text-gray-600 hover:bg-gray-100 whitespace-nowrap">
+                <button type="button" role="tab" aria-selected="false" aria-controls="tab-subjects" onclick="switchTab('subjects')" id="tab-subjects-btn" class="student-profile-tab">
                     <i class="fas fa-book-open mr-1.5 text-purple-600"></i> Subjects
                 </button>
-                <button onclick="switchTab('exams')" id="tab-exams-btn" class="flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition text-gray-600 hover:bg-gray-100 whitespace-nowrap">
+                <button type="button" role="tab" aria-selected="false" aria-controls="tab-exams" onclick="switchTab('exams')" id="tab-exams-btn" class="student-profile-tab">
                     <i class="fas fa-chart-line mr-1.5 text-red-600"></i> Exams
                 </button>
             </div>
 
             <!-- Tab 1: Academic History -->
-            <div id="tab-academic" class="tab-pane">
-                <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
+            <div id="tab-academic" class="tab-pane student-profile-panel" role="tabpanel" aria-labelledby="tab-academic-btn" tabindex="0">
+                <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Class Allocations & History</h3>
                     {% if academic_history %}
                     <div class="space-y-3">
@@ -236,7 +248,7 @@
                             </div>
                             <div class="text-right text-xs">
                                 <span class="font-bold text-gray-900 block">{{ record.thisYear }}</span>
-                                <span class="text-gray-400 text-[10px]">{{ record.AllcDate }}</span>
+                                <span class="text-gray-400 text-[10px]">{{ display_profile_date(record.AllcDate) }}</span>
                             </div>
                         </div>
                         {% endfor %}
@@ -248,8 +260,8 @@
             </div>
 
             <!-- Tab 2: Fees -->
-            <div id="tab-fees" class="tab-pane hidden">
-                <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 space-y-6">
+            <div id="tab-fees" class="tab-pane student-profile-panel hidden" role="tabpanel" aria-labelledby="tab-fees-btn" tabindex="0">
+                <div class="student-card p-4 space-y-4">
                     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-gray-100 pb-4">
                         <div>
                             <h3 class="font-bold text-gray-900 text-base">Academic Fees Statement</h3>
@@ -284,7 +296,7 @@
                         </h4>
                         {% if termly_fee_statement %}
                         <div class="overflow-x-auto border border-gray-200 rounded-xl">
-                            <table class="w-full text-left text-xs">
+                            <table class="student-table w-full text-left text-xs">
                                 <thead class="bg-gray-50 border-b border-gray-200">
                                     <tr>
                                         <th class="p-3 font-bold text-gray-600">Academic Period</th>
@@ -296,21 +308,21 @@
                                 </thead>
                                 <tbody class="divide-y divide-gray-100">
                                     {% for term_rec in termly_fee_statement %}
-                                    <tr class="hover:bg-gray-50 transition">
-                                        <td class="p-3">
+                                    <tr class="student-row hover:bg-gray-50 transition">
+                                        <td class="p-3" data-label="Academic Period">
                                             <span class="font-bold text-gray-900 block">{{ term_rec.academic_year or 'Year' }}</span>
                                             <span class="text-[10px] font-semibold text-blue-600">Term {{ term_rec.term_number or '-' }}</span>
                                         </td>
-                                        <td class="p-3 text-right font-medium text-gray-900">
+                                        <td class="p-3 text-right font-medium text-gray-900" data-label="Billed / Charges">
                                             KES {{ ((term_rec.charges or 0) + (term_rec.debits or 0))|currency }}
                                         </td>
-                                        <td class="p-3 text-right font-semibold text-emerald-700">
+                                        <td class="p-3 text-right font-semibold text-emerald-700" data-label="Paid">
                                             KES {{ (term_rec.payments or 0)|currency }}
                                         </td>
-                                        <td class="p-3 text-right font-medium text-purple-700">
+                                        <td class="p-3 text-right font-medium text-purple-700" data-label="Waivers / Credits">
                                             KES {{ ((term_rec.waivers or 0) + (term_rec.credits or 0))|currency }}
                                         </td>
-                                        <td class="p-3 text-right font-bold {% if (term_rec.closing_balance or 0) > 0 %}text-rose-700{% else %}text-emerald-700{% endif %}">
+                                        <td class="p-3 text-right font-bold {% if (term_rec.closing_balance or 0) > 0 %}text-rose-700{% else %}text-emerald-700{% endif %}" data-label="Term Balance">
                                             KES {{ (term_rec.closing_balance or 0)|currency }}
                                         </td>
                                     </tr>
@@ -327,7 +339,7 @@
                         <h4 class="font-bold text-xs text-gray-700 uppercase tracking-wider mb-3">Recent Payments Posted</h4>
                         {% if fee_history %}
                         <div class="overflow-x-auto border border-gray-200 rounded-xl">
-                            <table class="w-full text-left text-xs">
+                            <table class="student-table w-full text-left text-xs">
                                 <thead class="bg-gray-50 border-b border-gray-200">
                                     <tr>
                                         <th class="p-3 font-bold text-gray-600">Receipt #</th>
@@ -338,11 +350,11 @@
                                 </thead>
                                 <tbody class="divide-y divide-gray-100">
                                     {% for fee in fee_history %}
-                                    <tr>
-                                        <td class="p-3 font-mono font-bold text-blue-700">{{ fee.rcptno or fee.receipt_no or '-' }}</td>
-                                        <td class="p-3 text-gray-600">{{ fee.date_of_payment or fee.date or '-' }}</td>
-                                        <td class="p-3 font-medium text-gray-700">{{ fee.payment_mode or 'Cash' }}</td>
-                                        <td class="p-3 font-bold text-emerald-700 text-right">KES {{ (fee.amount_paid or fee.amount or 0)|currency }}</td>
+                                    <tr class="student-row">
+                                        <td class="p-3 font-mono font-bold text-blue-700" data-label="Receipt #">{{ fee.rcptno or fee.receipt_no or '-' }}</td>
+                                        <td class="p-3 text-gray-600" data-label="Date">{{ display_profile_date(fee.date_of_payment or fee.date) }}</td>
+                                        <td class="p-3 font-medium text-gray-700" data-label="Mode">{{ fee.payment_mode or 'Cash' }}</td>
+                                        <td class="p-3 font-bold text-emerald-700 text-right" data-label="Amount">KES {{ (fee.amount_paid or fee.amount or 0)|currency }}</td>
                                     </tr>
                                     {% endfor %}
                                 </tbody>
@@ -356,8 +368,8 @@
             </div>
 
             <!-- Tab 3: Uniforms -->
-            <div id="tab-uniform" class="tab-pane hidden">
-                <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
+            <div id="tab-uniform" class="tab-pane student-profile-panel hidden" role="tabpanel" aria-labelledby="tab-uniform-btn" tabindex="0">
+                <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Uniform Issuance History</h3>
                     {% if issuance_history %}
                     <div class="space-y-2">
@@ -365,7 +377,7 @@
                         <div class="flex items-center justify-between p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs">
                             <div>
                                 <span class="font-mono font-bold text-indigo-700 block">Receipt: {{ receipt.receipt_no }}</span>
-                                <span class="text-gray-500 text-[10px]">Issued on {{ receipt.issued_on }}</span>
+                                <span class="text-gray-500 text-[10px]">Issued on {{ display_profile_date(receipt.issued_on) }}</span>
                             </div>
                             <span class="font-bold text-gray-900">KES {{ (receipt.total or 0)|currency }}</span>
                         </div>
@@ -378,8 +390,8 @@
             </div>
 
             <!-- Tab 4: Subjects -->
-            <div id="tab-subjects" class="tab-pane hidden">
-                <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
+            <div id="tab-subjects" class="tab-pane student-profile-panel hidden" role="tabpanel" aria-labelledby="tab-subjects-btn" tabindex="0">
+                <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Enrolled Academic Subjects</h3>
                     {% if subjects %}
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -400,8 +412,8 @@
             </div>
 
             <!-- Tab 5: Exams -->
-            <div id="tab-exams" class="tab-pane hidden">
-                <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
+            <div id="tab-exams" class="tab-pane student-profile-panel hidden" role="tabpanel" aria-labelledby="tab-exams-btn" tabindex="0">
+                <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Exam Performance Summary</h3>
                     {% if exam_summaries %}
                     <div class="space-y-3">
@@ -450,7 +462,7 @@
         </tr>
         <tr>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Gender:</td>
-            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ 'Male' if student.Sex == 'M' else 'Female' }}</td>
+            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ 'Male' if student.Sex == 'M' else ('Female' if student.Sex == 'F' else 'Not recorded') }}</td>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Class / Stream:</td>
             <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.class_name or 'Unassigned' }} {{ '(' + student.stream + ')' if student.stream else '' }}</td>
         </tr>
@@ -458,19 +470,19 @@
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Date of Birth:</td>
             <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.DoB or 'N/A' }}</td>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Category:</td>
-            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.category or 'Day' }}</td>
+            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.category or 'Not recorded' }}</td>
         </tr>
         <tr>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Guardian Name:</td>
-            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.parent_name or student.pName or 'N/A' }}</td>
+            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ display_profile_value(student.parent_name if student.parent_name is defined and student.parent_name is not none and student.parent_name|string|trim != '' else student.pName) }}</td>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Guardian Contact:</td>
-            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.parent_phone or student.phone1 or 'N/A' }}</td>
+            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ display_profile_value(student.parent_phone if student.parent_phone is defined and student.parent_phone is not none and student.parent_phone|string|trim != '' else student.phone1) }}</td>
         </tr>
         <tr>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">National ID No:</td>
-            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.parent_id or student.nationalID or 'N/A' }}</td>
+            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ display_profile_value(student.parent_id if student.parent_id is defined and student.parent_id is not none and student.parent_id|string|trim != '' else student.nationalID) }}</td>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Residency:</td>
-            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.hometown or student.home_address or 'N/A' }}</td>
+            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ display_profile_value(student.hometown if student.hometown is defined and student.hometown is not none and student.hometown|string|trim != '' else student.home_address) }}</td>
         </tr>
     </table>
 
@@ -502,13 +514,31 @@
 
 <script>
     function switchTab(tabId) {
-        document.querySelectorAll('.tab-pane').forEach(el => el.classList.add('hidden'));
-        document.getElementById(`tab-${tabId}`).classList.remove('hidden');
+        const profile = document.querySelector('.student-profile');
+        if (!profile) return;
 
-        document.querySelectorAll('[id$="-btn"]').forEach(btn => {
-            btn.className = "flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition text-gray-600 hover:bg-gray-100 whitespace-nowrap";
+        profile.querySelectorAll('.tab-pane').forEach(panel => panel.classList.add('hidden'));
+        profile.querySelectorAll('[role="tab"]').forEach(button => button.setAttribute('aria-selected', 'false'));
+
+        const panel = profile.querySelector(`#tab-${tabId}`);
+        const button = profile.querySelector(`#tab-${tabId}-btn`);
+        if (!panel || !button) return;
+        panel.classList.remove('hidden');
+        button.setAttribute('aria-selected', 'true');
+    }
+
+    document.querySelectorAll('.student-profile [role="tab"]').forEach((button, index, buttons) => {
+        button.addEventListener('keydown', event => {
+            let nextIndex = index;
+            if (event.key === 'ArrowRight') nextIndex = (index + 1) % buttons.length;
+            else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + buttons.length) % buttons.length;
+            else if (event.key === 'Home') nextIndex = 0;
+            else if (event.key === 'End') nextIndex = buttons.length - 1;
+            else return;
+            event.preventDefault();
+            buttons[nextIndex].focus();
+            buttons[nextIndex].click();
         });
-        document.getElementById(`tab-${tabId}-btn`).className = "flex-1 py-2.5 px-3 rounded-xl font-bold text-xs transition bg-blue-600 text-white shadow-sm whitespace-nowrap";
     }
 </script>
 {% endblock %}

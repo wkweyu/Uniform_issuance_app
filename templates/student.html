@@ -19,29 +19,29 @@
     }
 </style>
 
-<div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+<div class="student-page student-page--narrow">
     <!-- Header -->
-    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+    <div class="student-page-header">
         <div>
-            <h1 class="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">📝 Admit New Student</h1>
-            <p class="text-sm text-gray-500 mt-1">Guided multi-step student admission & guardian auto-linking process.</p>
+            <h1 class="student-page-title"><i class="fas fa-user-plus mr-2" aria-hidden="true"></i>Admit New Student</h1>
+            <p class="student-page-description">Guided student admission with guardian details.</p>
         </div>
-        <div>
+        <div class="student-toolbar">
             <a href="{{ url_for('students.bulk_admit_students') }}"
-               class="inline-flex items-center px-4 py-2.5 bg-white border border-gray-200 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-50 transition shadow-sm">
+               class="student-btn student-btn--secondary">
                 <i class="fas fa-file-import text-blue-600 mr-2"></i> Bulk CSV Import
             </a>
         </div>
     </div>
 
     <!-- Wizard Progress Tracker Bar -->
-    <div class="bg-white rounded-2xl p-4 sm:p-6 shadow-sm border border-gray-200 mb-8">
+    <div class="student-card p-4 sm:p-5 mb-5" aria-label="Admission progress">
         <div class="flex justify-between items-center relative max-w-2xl mx-auto">
             <div class="absolute left-0 top-1/2 -translate-y-1/2 w-full h-1 bg-gray-200 -z-0"></div>
             <div id="progressLine" class="absolute left-0 top-1/2 -translate-y-1/2 h-1 bg-blue-600 transition-all duration-300 -z-0" style="width: 0%;"></div>
 
             <!-- Step 1 Indicator -->
-            <div class="relative z-10 text-center cursor-pointer" onclick="goToStep(1)">
+            <div class="wizard-step-control relative z-10 text-center cursor-pointer" role="button" tabindex="0" aria-label="Go to step 1: Identity" aria-current="step" data-step="1" onclick="goToStep(1)">
                 <div id="stepDot1" class="w-10 h-10 mx-auto rounded-full flex items-center justify-center font-bold text-sm wizard-step-active transition-all">
                     1
                 </div>
@@ -49,7 +49,7 @@
             </div>
 
             <!-- Step 2 Indicator -->
-            <div class="relative z-10 text-center cursor-pointer" onclick="goToStep(2)">
+            <div class="wizard-step-control relative z-10 text-center cursor-pointer" role="button" tabindex="0" aria-label="Go to step 2: Placement" aria-current="false" data-step="2" onclick="goToStep(2)">
                 <div id="stepDot2" class="w-10 h-10 mx-auto rounded-full flex items-center justify-center font-bold text-sm wizard-step-inactive transition-all">
                     2
                 </div>
@@ -57,7 +57,7 @@
             </div>
 
             <!-- Step 3 Indicator -->
-            <div class="relative z-10 text-center cursor-pointer" onclick="goToStep(3)">
+            <div class="wizard-step-control relative z-10 text-center cursor-pointer" role="button" tabindex="0" aria-label="Go to step 3: Guardian" aria-current="false" data-step="3" onclick="goToStep(3)">
                 <div id="stepDot3" class="w-10 h-10 mx-auto rounded-full flex items-center justify-center font-bold text-sm wizard-step-inactive transition-all">
                     3
                 </div>
@@ -95,11 +95,11 @@
         </button>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+    <div class="grid grid-cols-1 lg:grid-cols-3 student-profile-grid">
         <!-- Main Form Card -->
         <div class="lg:col-span-2">
-            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-                <form method="POST" id="admissionForm" class="p-6 sm:p-8" onsubmit="return validateFinalSubmit(event)">
+            <div class="student-card overflow-hidden">
+                <form method="POST" id="admissionForm" class="student-form p-5 sm:p-6" onsubmit="return validateFinalSubmit(event)">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
                     <!-- STEP 1: STUDENT IDENTITY -->
@@ -363,7 +363,7 @@
                 </p>
             </div>
 
-            <div class="bg-white rounded-2xl p-6 border border-gray-200 shadow-sm">
+            <div class="student-card p-4">
                 <h3 class="font-bold text-xs text-gray-500 uppercase tracking-wider mb-3">Workflow After Admission</h3>
                 <ul class="space-y-3 text-xs text-gray-600">
                     <li class="flex items-start">
@@ -402,6 +402,10 @@
 
     function goToStep(step) {
         if (step < 1 || step > 3) return;
+
+        document.querySelectorAll('.wizard-step-control').forEach(control => {
+            control.setAttribute('aria-current', Number(control.dataset.step) === step ? 'step' : 'false');
+        });
 
         // Hide all steps
         document.querySelectorAll('.wizard-section').forEach(sec => sec.classList.add('hidden'));
@@ -483,6 +487,15 @@
 
     // Transport category listener
     document.addEventListener('DOMContentLoaded', function() {
+        document.querySelectorAll('.wizard-step-control').forEach(control => {
+            control.addEventListener('keydown', function(event) {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    goToStep(Number(this.dataset.step));
+                }
+            });
+        });
+
         const catSelect = document.getElementById('student_category');
         const routeSec = document.getElementById('route_selection');
         catSelect.addEventListener('change', function() {

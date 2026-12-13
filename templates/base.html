@@ -11,6 +11,9 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind.min.css') }}"/>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" onerror="console.error('Failed to load local Tailwind')"/>
+    {% if request.blueprint == 'students' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/student-erp.css') }}">
+    {% endif %}
     <style>
         body { font-family: 'Inter', sans-serif; }
         @media print {
@@ -64,7 +67,7 @@
 {% set is_platform_login = is_platform_request and (request.endpoint == 'platform.login' or 'login' in request.path) %}
 {% set is_school_login = request.endpoint == 'auth.login' %}
 
-<body class="{% if is_platform_request %}platform-shell min-h-screen text-slate-800{% elif is_school_login %}min-h-screen text-gray-800{% else %}bg-gray-50 min-h-screen text-gray-800{% endif %}">
+<body class="{% if is_platform_request %}platform-shell min-h-screen text-slate-800{% elif is_school_login %}min-h-screen text-gray-800{% else %}bg-gray-50 min-h-screen text-gray-800{% endif %}{% if request.blueprint == 'students' %} student-module{% endif %}">
 
     {% if is_platform_request %}
         <!-- Platform Layout -->
