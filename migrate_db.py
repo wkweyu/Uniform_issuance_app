@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import ipaddress
+import socket
 import re
 import sys
 import config
@@ -29,13 +30,50 @@ PRODUCTION_ENVIRONMENT_MARKERS = (
 
 
 def _migration_target_config():
-    """Fail closed unless the requested target is explicitly approved local DB."""
+    """Fail closed unless a local or explicitly opted-in production DB is targeted."""
     env = os.environ
-    if any(marker in env for marker in PRODUCTION_ENVIRONMENT_MARKERS):
-        raise MigrationError('Database migrations are disabled in hosted environments.')
-    if any((env.get(name) or '').strip().lower() in {'production', 'prod', 'staging'}
-           for name in ('APP_ENV', 'ENVIRONMENT', 'FLASK_ENV', 'NODE_ENV')):
-        raise MigrationError('Database migrations are disabled in production and staging.')
+    hosted = any(marker in env for marker in PRODUCTION_ENVIRONMENT_MARKERS)
+    production_environment = any(
+        (env.get(name) or '').strip().lower() in {'production', 'prod', 'staging'}
+        for name in ('APP_ENV', 'ENVIRONMENT', 'FLASK_ENV', 'NODE_ENV')
+    )
+    production_opt_in = (env.get('ALLOW_PRODUCTION_MIGRATIONS') or '').strip().lower() == 'true'
+
+    if hosted or production_environment or production_opt_in:
+        if not production_opt_in:
+            if hosted:
+                raise MigrationError('Database migrations are disabled in hosted environments.')
+            raise MigrationError('Database migrations are disabled in production and staging.')
+
+        try:
+            host = (env.get('DB_HOST') or getattr(config, 'DB_HOST', '')).strip()
+            port = int(env.get('DB_PORT') or getattr(config, 'DB_PORT', 3306))
+            user = (env.get('DB_USER') or getattr(config, 'DB_USER', '')).strip()
+            password = env.get('DB_PASSWORD') or env.get('DB_PASS') or getattr(config, 'DB_PASSWORD', '')
+            database = (env.get('DB_NAME') or getattr(config, 'DB_NAME', '')).strip()
+        except (TypeError, ValueError, AttributeError):
+            raise MigrationError('Production migration target configuration is incomplete.') from None
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = host.lower() in {'localhost', 'localhost.localdomain'}
+
+        if (not host or not database or not user or not password
+                or not 1 <= port <= 65535 or is_loopback):
+            raise MigrationError(
+                'Production migrations require explicit remote DB_HOST, DB_PORT, DB_NAME, '
+                'DB_USER, and DB_PASSWORD settings.'
+            )
+
+        print(
+            'PRODUCTION MIGRATION MODE ENABLED for {}/{}.'.format(host, database),
+            file=sys.stderr,
+        )
+        return {
+            'host': host, 'port': port, 'database': database,
+            'mode': 'production',
+        }
+
     if (env.get('ALLOW_LOCAL_MIGRATIONS') or '').strip().lower() != 'true':
         raise MigrationError('Set ALLOW_LOCAL_MIGRATIONS=true for an explicitly approved local database.')
     if (env.get('APP_ENV') or '').strip().lower() != 'development':
@@ -88,14 +126,48 @@ def _verify_connected_migration_target(connection, target):
                  row['server_id'], row['server_version'])
                 if isinstance(row, dict) else row
             )
-            peer = connection._sock.getpeername()
-            peer_ip = ipaddress.ip_address(str(peer[0]).split('%', 1)[0])
-            peer_port = int(peer[1])
             database, hostname, port, server_id, version = values
     except Exception as exc:
         connection.close()
-        raise MigrationError('Could not independently verify the connected local MariaDB target.') from exc
+        raise MigrationError('Could not independently verify the connected MariaDB target.') from exc
     is_mariadb = 'mariadb' in str(version).lower()
+    if target.get('mode') == 'production':
+        try:
+            peer = connection._sock.getpeername()
+            peer_ip = ipaddress.ip_address(str(peer[0]).split('%', 1)[0])
+            peer_port = int(peer[1])
+            expected_ips = {
+                ipaddress.ip_address(item[4][0].split('%', 1)[0])
+                for item in socket.getaddrinfo(
+                    target['host'], target['port'], type=socket.SOCK_STREAM
+                )
+            }
+        except Exception as exc:
+            connection.close()
+            raise MigrationError(
+                'Could not independently verify the production database network target.'
+            ) from exc
+        if (not is_mariadb or peer_ip not in expected_ips
+                or peer_port != target['port'] or str(database) != target['database']):
+            connection.close()
+            raise MigrationError(
+                'Connected database identity does not match the explicitly approved production target.'
+            )
+        print(
+            'Verified production MariaDB target: {}/{} (server {}).'.format(
+                target['host'], database, hostname
+            ),
+            file=sys.stderr,
+        )
+        return
+
+    try:
+        peer = connection._sock.getpeername()
+        peer_ip = ipaddress.ip_address(str(peer[0]).split('%', 1)[0])
+        peer_port = int(peer[1])
+    except Exception as exc:
+        connection.close()
+        raise MigrationError('Could not independently verify the connected local MariaDB target.') from exc
     if (not is_mariadb or not peer_ip.is_loopback or str(peer_ip) != target['host']
             or peer_port != target['port'] or str(database) != target['database']
             or int(port) != target['port'] or str(hostname).strip().lower() != target['server_hostname']
