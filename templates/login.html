@@ -113,9 +113,9 @@
         </div>
 
         <div class="school-login__message">
-            <div class="school-login__eyebrow">School management, connected</div>
+            <div class="school-login__eyebrow">Complete School Management ERP Platform</div>
             <p class="school-login__headline">Your school, in sync.</p>
-            <p class="school-login__intro">One secure workspace for the people and processes that keep your school moving.</p>
+            <p class="school-login__intro">Manage students, academics, finance, staff, transport and school operations from one secure platform.</p>
             <div class="school-login__capabilities" aria-label="Available school modules">
                 <span class="school-login__capability"><span aria-hidden="true">●</span> Students</span>
                 <span class="school-login__capability"><span aria-hidden="true">●</span> Fees &amp; finance</span>
@@ -123,7 +123,7 @@
             </div>
         </div>
 
-        <p class="school-login__copyright">&copy; {{ datetime.now().year }} SkoolTrack Pro</p>
+        <p class="school-login__copyright">&copy; {{ datetime.now().year }} SkoolTrack Pro | Secure School ERP Platform</p>
     </aside>
 
     <div class="school-login__panel">
@@ -157,13 +157,13 @@
                     </div>
 
                     <div class="school-login__field">
-                        <label class="school-login__label" for="username">Username</label>
+                        <label class="school-login__label" for="username">Username or email</label>
                         <input
                             id="username"
                             class="school-login__input"
                             type="text"
                             name="username"
-                            placeholder="Enter your username"
+                            placeholder="Enter your username or email"
                             autocomplete="username"
                             autocapitalize="none"
                             spellcheck="false"
@@ -182,13 +182,18 @@
                             required>
                     </div>
 
+                    <div class="school-login__field" style="text-align:right;margin-bottom:0">
+                        <a href="{{ url_for('password_reset.forgot_password') }}" class="text-sm font-semibold text-blue-700 hover:text-blue-900">Forgot password?</a>
+                    </div>
+
                     <button class="school-login__submit" type="submit">
-                        Sign in <span aria-hidden="true">&rarr;</span>
+                        Login to School <span aria-hidden="true">&rarr;</span>
                     </button>
                 </form>
             </div>
 
             <p class="school-login__secure"><span aria-hidden="true">●</span> Secure sign-in to your school account</p>
+            <p class="mt-5 text-center text-sm text-slate-600">Platform operator? <a class="font-semibold text-blue-700 hover:text-blue-900" href="{{ url_for('platform.login') }}">SaaS Administrator Login</a></p>
         </div>
     </div>
 </section>

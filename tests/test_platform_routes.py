@@ -115,9 +115,9 @@ def test_platform_login_page_uses_standard_login_layout(client):
     response = client.get('/platform/login')
 
     assert response.status_code == 200
-    assert b'Platform Login' in response.data
-    assert b'Sign in to access the control plane.' in response.data
-    assert b'Sign In' in response.data
+    assert b'SaaS Administrator Login' in response.data
+    assert b'Sign in to manage organisations, subscriptions, onboarding and platform operations.' in response.data
+    assert b'Platform Admin Login' in response.data
 
 
 def test_platform_school_list_surfaces_entitlement_snapshot(client, db_session):

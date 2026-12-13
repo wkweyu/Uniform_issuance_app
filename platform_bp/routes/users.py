@@ -1,4 +1,5 @@
-from flask import render_template, request, redirect, url_for, session
+from flask import current_app, render_template, request, redirect, url_for, session
+from datetime import timedelta
 from sqlalchemy import or_
 from werkzeug.security import generate_password_hash, check_password_hash
 from core.flash_messages import flash_message
@@ -39,7 +40,10 @@ def login():
                 handle_platform_rollout_denied(user, get_platform_access_settings())
                 flash_message('Platform access is not enabled for this account during the current rollout.', 'error')
                 return render_template('platform/login.html')
+            session.clear()
             session['platform_user_id'] = user.id
+            session.permanent = True
+            current_app.permanent_session_lifetime = timedelta(hours=8)
             try:
                 from platform_bp.models import db
                 user.last_login_at = db.func.current_timestamp()

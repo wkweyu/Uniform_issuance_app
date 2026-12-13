@@ -39,13 +39,33 @@ class User(db.Model, TenantMixin):
     userNo = db.Column(db.Integer, primary_key=True)
     StaffID = db.Column(db.String(12))
     username = db.Column(db.String(32))
-    pwd = db.Column(db.String(32), default='123456')
+    pwd = db.Column(db.String(255), nullable=True, default=None)
+    email = db.Column(db.String(255), nullable=True)
+    failed_login_count = db.Column(db.Integer, nullable=False, default=0)
+    locked_until = db.Column(db.DateTime, nullable=True)
     domainID = db.Column(db.Integer)
     access_flag = db.Column(db.SmallInteger, default=1)
     dateReg = db.Column(db.String(32))
     RegStaffID = db.Column(db.String(6))
     TA = db.Column(db.SmallInteger, default=0)
     _date = db.Column(db.DateTime)
+    __table_args__ = (db.Index('idx_users_school_email', 'school_id', 'email'),)
+
+
+class PasswordResetToken(db.Model):
+    """One-time password reset token; only its SHA-256 digest is persisted."""
+    __tablename__ = 'password_reset_tokens'
+    id = db.Column(db.Integer, primary_key=True)
+    account_type = db.Column(db.String(16), nullable=False)
+    user_id = db.Column(db.Integer, nullable=False)
+    school_id = db.Column(db.Integer, nullable=True)
+    token_hash = db.Column(db.String(64), nullable=False, unique=True)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    used_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
+    __table_args__ = (
+        db.Index('ix_password_reset_account', 'account_type', 'school_id', 'user_id', 'created_at'),
+    )
 
 
 class UniformPrice(db.Model, TenantMixin):
