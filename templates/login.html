@@ -1,57 +1,195 @@
 {% extends "base.html" %}
 
+{% block title %}Sign in · SkoolTrack Pro{% endblock %}
+
 {% block content %}
-<div class="flex items-center justify-center min-h-screen bg-gray-100">
-    <div class="bg-white p-8 rounded shadow-md w-full max-w-md">
+<style>
+    .school-login {
+        --login-ink: #14213d;
+        --login-muted: #64748b;
+        min-height: 100svh;
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(360px, 0.95fr);
+        background: #f5f7fb;
+    }
+    .school-login__story {
+        position: relative;
+        display: flex;
+        min-height: 100%;
+        flex-direction: column;
+        justify-content: space-between;
+        overflow: hidden;
+        padding: clamp(2rem, 5vw, 5rem);
+        color: white;
+        background: linear-gradient(145deg, #102454 0%, #173f94 58%, #2861d8 100%);
+    }
+    .school-login__story::before,
+    .school-login__story::after {
+        position: absolute;
+        content: "";
+        border: 1px solid rgba(255,255,255,.12);
+        border-radius: 999px;
+        pointer-events: none;
+    }
+    .school-login__story::before { width: 32rem; height: 32rem; right: -13rem; bottom: -15rem; }
+    .school-login__story::after { width: 21rem; height: 21rem; right: -7.5rem; bottom: -9.5rem; }
+    .school-login__brand,
+    .school-login__message,
+    .school-login__copyright { position: relative; z-index: 1; }
+    .school-login__brand { display: inline-flex; align-items: center; gap: .8rem; width: fit-content; }
+    .school-login__brand-mark {
+        display: grid; width: 2.75rem; height: 2.75rem; place-items: center;
+        border: 1px solid rgba(255,255,255,.25); border-radius: .9rem;
+        background: rgba(255,255,255,.14); font-size: .9rem; font-weight: 800; letter-spacing: -.04em;
+    }
+    .school-login__brand-name { font-size: 1.05rem; font-weight: 750; letter-spacing: -.02em; }
+    .school-login__message { max-width: 34rem; margin: 5rem 0; }
+    .school-login__eyebrow {
+        display: inline-flex; align-items: center; gap: .55rem; margin-bottom: 1.25rem;
+        color: #c7d8ff; font-size: .72rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase;
+    }
+    .school-login__eyebrow::before { width: 1.5rem; height: 1px; content: ""; background: #a8c1ff; }
+    .school-login__headline { max-width: 12ch; margin: 0; font-size: clamp(2.5rem, 4.6vw, 4.6rem); font-weight: 700; letter-spacing: -.055em; line-height: 1.02; }
+    .school-login__intro { max-width: 28rem; margin-top: 1.5rem; color: #d4e0fb; font-size: 1rem; line-height: 1.75; }
+    .school-login__capabilities { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: 2.25rem; }
+    .school-login__capability {
+        display: inline-flex; align-items: center; gap: .5rem; padding: .6rem .8rem;
+        border: 1px solid rgba(255,255,255,.2); border-radius: 999px;
+        background: rgba(8,24,62,.15); color: #f1f5ff; font-size: .75rem; font-weight: 600;
+    }
+    .school-login__capability span { color: #9bc3ff; font-size: .85rem; }
+    .school-login__copyright { color: #bdccef; font-size: .75rem; }
+    .school-login__panel { display: grid; place-items: center; padding: clamp(1.25rem, 5vw, 5rem); }
+    .school-login__form-wrap { width: min(100%, 27rem); }
+    .school-login__mobile-brand { display: none; }
+    .school-login__heading { margin: 0; color: var(--login-ink); font-size: 2rem; font-weight: 750; letter-spacing: -.045em; }
+    .school-login__subheading { margin: .6rem 0 2rem; color: var(--login-muted); font-size: .94rem; line-height: 1.6; }
+    .school-login__card {
+        padding: clamp(1.35rem, 3vw, 2.1rem); border: 1px solid #e2e8f0; border-radius: 1.15rem;
+        background: rgba(255,255,255,.96); box-shadow: 0 18px 50px rgba(15, 35, 75, .09);
+    }
+    .school-login__field { margin-bottom: 1.2rem; }
+    .school-login__label { display: block; margin-bottom: .5rem; color: #334155; font-size: .79rem; font-weight: 700; }
+    .school-login__input {
+        display: block; width: 100%; min-height: 3.15rem; padding: .8rem .9rem;
+        border: 1px solid #d7dfeb; border-radius: .65rem; outline: none;
+        background: #fff; color: #17233e; font: inherit; font-size: .92rem;
+        transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+    }
+    .school-login__input::placeholder { color: #9aa8bc; }
+    .school-login__input:focus { border-color: #3267dc; box-shadow: 0 0 0 4px rgba(50,103,220,.12); }
+    .school-login__helper { margin: .45rem 0 0; color: #7b899e; font-size: .73rem; line-height: 1.5; }
+    .school-login__submit {
+        display: flex; width: 100%; min-height: 3.2rem; align-items: center; justify-content: center; gap: .6rem;
+        margin-top: 1.7rem; border: 0; border-radius: .65rem; cursor: pointer;
+        background: #2459d3; color: white; font: inherit; font-size: .92rem; font-weight: 700;
+        box-shadow: 0 7px 16px rgba(36,89,211,.2); transition: background .16s ease, transform .16s ease, box-shadow .16s ease;
+    }
+    .school-login__submit:hover { transform: translateY(-1px); background: #1949b7; box-shadow: 0 10px 20px rgba(36,89,211,.25); }
+    .school-login__submit:focus-visible { outline: 3px solid #9cb8ff; outline-offset: 3px; }
+    .school-login__secure { display: flex; justify-content: center; align-items: center; gap: .45rem; margin: 1.15rem 0 0; color: #77859a; font-size: .73rem; }
+    .school-login__secure span { color: #13856f; }
+    .school-login-flash { position: fixed; z-index: 30; top: 1rem; left: 50%; width: min(calc(100% - 2rem), 32rem); transform: translateX(-50%); }
+    @media (max-width: 820px) {
+        .school-login { grid-template-columns: 1fr; }
+        .school-login__story { display: none; }
+        .school-login__panel { min-height: 100svh; padding: 1.25rem; background: radial-gradient(ellipse at top left, #e7efff 0, #f5f7fb 54%); }
+        .school-login__mobile-brand { display: flex; align-items: center; gap: .7rem; margin-bottom: 2.5rem; color: #173b86; }
+        .school-login__mobile-brand .school-login__brand-mark { border-color: #d7e3fb; background: #e8efff; color: #214fae; }
+        .school-login__heading { font-size: 1.8rem; }
+    }
+    @media (max-width: 420px) {
+        .school-login__panel { padding: 1rem; }
+        .school-login__subheading { margin-bottom: 1.5rem; }
+        .school-login__card { padding: 1.2rem; }
+    }
+</style>
 
-        <h2 class="text-2xl font-bold mb-6 text-center">System Login</h2>
+<section class="school-login" aria-labelledby="school-login-title">
+    <aside class="school-login__story" aria-label="SkoolTrack Pro overview">
+        <div class="school-login__brand">
+            <span class="school-login__brand-mark" aria-hidden="true">ST</span>
+            <span class="school-login__brand-name">SkoolTrack Pro</span>
+        </div>
 
-        {% with messages = get_flashed_messages(with_categories=true) %}
-          {% for category, message in messages %}
-            <div class="mb-4 text-{{ 'red' if category == 'error' else 'green' }}-600 text-center">
-                {{ message }}
+        <div class="school-login__message">
+            <div class="school-login__eyebrow">School management, connected</div>
+            <p class="school-login__headline">Your school, in sync.</p>
+            <p class="school-login__intro">One secure workspace for the people and processes that keep your school moving.</p>
+            <div class="school-login__capabilities" aria-label="Available school modules">
+                <span class="school-login__capability"><span aria-hidden="true">●</span> Students</span>
+                <span class="school-login__capability"><span aria-hidden="true">●</span> Fees &amp; finance</span>
+                <span class="school-login__capability"><span aria-hidden="true">●</span> Staff &amp; transport</span>
             </div>
-          {% endfor %}
-        {% endwith %}
+        </div>
 
-        <form method="POST">
-            <!-- FIXED: Add CSRF token as hidden input -->
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            
-                        <div class="mb-4">
-                                <input
-                                        type="text"
-                                        name="school_code"
-                                        placeholder="School Code"
-                                        class="w-full px-4 py-2 border rounded focus:outline-none focus:ring"
-                                        required>
-                        </div>
-            
-            <div class="mb-4">
-                <input
-                    type="text"
-                    name="username"
-                    placeholder="Username"
-                    class="w-full px-4 py-2 border rounded focus:outline-none focus:ring"
-                    required>
+        <p class="school-login__copyright">&copy; {{ datetime.now().year }} SkoolTrack Pro</p>
+    </aside>
+
+    <div class="school-login__panel">
+        <div class="school-login__form-wrap">
+            <div class="school-login__mobile-brand">
+                <span class="school-login__brand-mark" aria-hidden="true">ST</span>
+                <span class="school-login__brand-name">SkoolTrack Pro</span>
             </div>
 
-            <div class="mb-6">
-                <input
-                    type="password"
-                    name="password"
-                    placeholder="Password"
-                    class="w-full px-4 py-2 border rounded focus:outline-none focus:ring"
-                    required>
+            <h1 id="school-login-title" class="school-login__heading">Welcome back</h1>
+            <p class="school-login__subheading">Sign in to continue to your school workspace.</p>
+
+            <div class="school-login__card">
+                <form method="POST" autocomplete="on">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                    <div class="school-login__field">
+                        <label class="school-login__label" for="school-code">School code</label>
+                        <input
+                            id="school-code"
+                            class="school-login__input"
+                            type="text"
+                            name="school_code"
+                            placeholder="Enter your school code"
+                            autocomplete="organization"
+                            autocapitalize="none"
+                            spellcheck="false"
+                            aria-describedby="school-code-help"
+                            required>
+                        <p id="school-code-help" class="school-login__helper">Use the code provided by your school administrator.</p>
+                    </div>
+
+                    <div class="school-login__field">
+                        <label class="school-login__label" for="username">Username</label>
+                        <input
+                            id="username"
+                            class="school-login__input"
+                            type="text"
+                            name="username"
+                            placeholder="Enter your username"
+                            autocomplete="username"
+                            autocapitalize="none"
+                            spellcheck="false"
+                            required>
+                    </div>
+
+                    <div class="school-login__field">
+                        <label class="school-login__label" for="password">Password</label>
+                        <input
+                            id="password"
+                            class="school-login__input"
+                            type="password"
+                            name="password"
+                            placeholder="Enter your password"
+                            autocomplete="current-password"
+                            required>
+                    </div>
+
+                    <button class="school-login__submit" type="submit">
+                        Sign in <span aria-hidden="true">&rarr;</span>
+                    </button>
+                </form>
             </div>
 
-            <button
-                type="submit"
-                class="w-full bg-blue-600 text-white py-2 rounded hover:bg-blue-700">
-                Login
-            </button>
-        </form>
-
+            <p class="school-login__secure"><span aria-hidden="true">●</span> Secure sign-in to your school account</p>
+        </div>
     </div>
-</div>
+</section>
 {% endblock %}
