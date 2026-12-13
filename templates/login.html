@@ -22,13 +22,8 @@
         color: white;
         background: #18365c;
     }
-    .school-login__brand { display: inline-flex; align-items: center; gap: .8rem; width: fit-content; }
-    .school-login__brand-mark {
-        display: grid; width: 2.5rem; height: 2.5rem; place-items: center;
-        border: 1px solid rgba(255,255,255,.28); border-radius: .45rem;
-        background: rgba(255,255,255,.08); font-size: .85rem; font-weight: 700;
-    }
-    .school-login__brand-name { font-size: 1rem; font-weight: 700; letter-spacing: -.01em; }
+    .school-login__brand { display: block; width: min(100%, 16rem); }
+    .school-login__brand-mark { display: block; width: 100%; height: auto; border-radius: .35rem; }
     .school-login__message { max-width: 22rem; margin: 2rem 0; }
     .school-login__message-title { margin: 0; color: #fff; font-size: 1.3rem; font-weight: 600; letter-spacing: -.015em; }
     .school-login__message-copy { margin: .65rem 0 0; color: #d5deea; font-size: .9rem; line-height: 1.65; }
@@ -70,8 +65,7 @@
         .school-login { grid-template-columns: 1fr; }
         .school-login__story { display: none; }
         .school-login__panel { min-height: 100svh; padding: 1.25rem; background: #f4f6f9; }
-        .school-login__mobile-brand { display: flex; align-items: center; gap: .7rem; margin-bottom: 1.5rem; color: #18365c; }
-        .school-login__mobile-brand .school-login__brand-mark { border-color: #d7e3fb; background: #e8efff; color: #214fae; }
+        .school-login__mobile-brand { display: block; margin-bottom: 1.5rem; }
         .school-login__heading { font-size: 1.8rem; }
     }
     @media (max-width: 420px) {
@@ -90,8 +84,7 @@
 <section class="school-login" aria-labelledby="school-login-title">
     <aside class="school-login__story" aria-label="SkoolTrack Pro overview">
         <div class="school-login__brand">
-            <span class="school-login__brand-mark" aria-hidden="true">ST</span>
-            <span class="school-login__brand-name">SkoolTrack Pro</span>
+            <img class="school-login__brand-mark" src="{{ url_for('static', filename='images/skooltrackpro-logo.webp') }}" alt="SkoolTrack Pro">
         </div>
 
         <div class="school-login__message">
@@ -105,8 +98,7 @@
     <div class="school-login__panel">
         <div class="school-login__form-wrap">
             <div class="school-login__mobile-brand">
-                <span class="school-login__brand-mark" aria-hidden="true">ST</span>
-                <span class="school-login__brand-name">SkoolTrack Pro</span>
+                <img class="school-login__brand-mark" src="{{ url_for('static', filename='images/skooltrackpro-logo.webp') }}" alt="SkoolTrack Pro">
             </div>
 
             <h1 id="school-login-title" class="school-login__heading">School Login</h1>
