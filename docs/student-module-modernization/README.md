@@ -10,7 +10,7 @@ This is an ERP modernization, not a feature rewrite. Prefer reorganizing, surfac
 
 ## Change authorization boundary
 
-This implementation is limited to presentation-layer improvements.
+The original modernization is limited to presentation-layer improvements. The user later explicitly approved one scoped exception for admission-register correctness: a dedicated school-scoped read query and its existing-page filter parameters, to meet the admission date/number requirement and remove the shared directory cap. No other backend or schema work is authorized by that exception.
 
 Allowed:
 
@@ -33,10 +33,10 @@ If a UI issue cannot be resolved within this boundary, document it as a limitati
 
 ## Compatibility contract
 
-For the initial modernization:
+For the initial modernization, and except for the explicitly approved admission-register read/query correction above:
 
 - Routes, endpoints, and URLs: unchanged.
-- Controllers, services, models, and database: unchanged.
+- Controllers, models, and database schema: unchanged. The admission register service query is the approved exception.
 - Permissions, authentication, validation, and submission behavior: unchanged.
 - Existing fields, actions, reports, filters, and workflows: preserved.
 - No frontend framework is introduced; Jinja remains in use.
@@ -45,7 +45,7 @@ For the initial modernization:
 
 Included: Student Directory, Admission Register, Parents Register, Student Profile, manual admission, student editing, and bulk import screens.
 
-Excluded: new student lifecycle workflows, data/schema changes, changes to unrelated navigation, and unsupported profile data such as new medical, attendance, discipline, library, document, or communication functionality.
+Excluded: new student lifecycle workflows, data/schema changes, changes to unrelated navigation, and unsupported profile data such as new medical, attendance, discipline, library, document, or communication functionality. The approved register change adds no data model or stored fields.
 
 ## Implementation phases
 

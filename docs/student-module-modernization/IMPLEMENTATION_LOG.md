@@ -76,3 +76,29 @@ For each PR record: date, PR/commit, files changed, page(s), authorization bound
 - Updated the shared Student stylesheet to enforce hidden tab-panel visibility and size the six-tab desktop grid. Mobile retains a two-column tab layout.
 - Validation: `python -m pytest tests/test_students.py tests/test_blueprint_route_integration.py -q` — 220 passed; `node --check` passed for the profile inline script; `git diff --check` passed for the changed template and CSS.
 - Live authenticated browser review of click behavior and desktop/mobile layout remains pending; automated route tests do not exercise browser JavaScript.
+
+## 2026-12-14 — Admission register completeness and print correction
+
+- After reviewing the live admission-book screenshots and regulation 63 of Kenya's Basic Education Regulations, the user explicitly authorized a scoped exception to the original presentation-only boundary so the register could retrieve and filter its source records correctly. No schema, permission, or lifecycle changes were authorized or made.
+- Replaced the capped/current-directory data source for this page with a dedicated school-scoped admission-register query that includes all students, including records with missing admission dates and records outside the current academic year.
+- Added admission date, learner gender, class/stream, category, guardian name and the already displayed primary guardian phone, and status. Search now covers admission number, learner name, guardian name/phone, and class. Added class, status, and admission date range filters. Archived class names are included in the filter list.
+- Rebuilt print CSS to force a real landscape table with repeating headers, a fixed layout, filters/count in the printed heading, and page-break-safe rows. This overrides the shared Student mobile card layout that caused the printer to render each row as stacked cards.
+- Files changed: `blueprints/students/routes.py`, `blueprints/students/services.py`, `templates/admission_book.html`, and this documentation.
+- No migration or database/schema change. Search values are parameterized; tenancy remains scoped by `school_id`.
+- Automated tests and browser/print preview were not run in this implementation step. Manual check of filtering, full record count, and printed pagination remains required before marking the page complete or deploying.
+
+## 2026-12-14 — Parents Register review
+
+- Added the existing registration date (`regDate`) to the screen and printed register; the page already used that field for its From/To filters but did not show it in the results.
+- Fixed the parent table at narrow widths to remain a native table inside a horizontal scroll container, preventing the row number and other cell values from wrapping into vertical card fragments.
+- Strengthened print-only table display rules to override the shared responsive card CSS, repeat the column headings, and keep rows intact where page space allows.
+- Preserved the existing route, login requirement, school-scoped query, keyword and date filter parameters, data columns, and actions. No backend or schema changes.
+- Validation: manual browser and print preview were not available; automated tests were not run. Confirm print preview pagination and mobile horizontal scrolling before deployment.
+
+## 2026-12-14 — Student profile uniform workflow
+
+- Added a profile-tab action that opens the existing uniform issuance route for the selected student and linked existing receipt references to their receipt detail pages.
+- Corrected issuance-page GET context to supply the fields its template expects and to show the selected student's class-group prices alongside current stock.
+- After successful issuance, the existing form now opens the generated receipt and displays server validation messages when submission fails.
+- No new issuance or billing logic was introduced. Code review found `InventoryService.process_issuance` records stock movements and `uniform_receipts`, but no fee-ledger debit or accounts-posting call in this path. Billing integration must be verified before claiming this workflow posts charges; changing that accounting behavior is outside this profile/UI correction.
+- Validation: no tests run. Syntax and whitespace checks recorded after editing. Authenticated browser issuance and fee-ledger reconciliation remain pending.

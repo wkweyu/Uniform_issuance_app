@@ -1,109 +1,104 @@
 {% extends "base.html" %}
 
-{% block title %}Official Student Admission Book - School Management System{% endblock %}
+{% block title %}Official Student Admission Book - {{ school.school_name }}{% endblock %}
 
 {% block content %}
 <style>
-    /* Enterprise Grade Custom Enhancements */
     .admission-table-container {
-        border: 1px solid #e2e8f0;
+        border: 1px solid #dbe2ea;
         border-radius: 0.75rem;
-        background-color: #ffffff;
-        box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05);
-        overflow: visible;
+        background: #fff;
+        overflow: hidden;
     }
 
+    .admission-table-scroll { overflow-x: auto; }
+
     .admission-table th {
-        background-color: #f8fafc;
-        color: #475569;
+        background: #f1f5f9;
+        color: #334155;
         font-size: 0.75rem;
         font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: 0.05em;
-        padding: 0.875rem 0.75rem;
-        border-bottom: 1px solid #e2e8f0;
+        letter-spacing: 0.035em;
+        padding: 0.75rem;
+        border-bottom: 1px solid #cbd5e1;
+        white-space: nowrap;
     }
 
     .admission-table td {
-        padding: 0.875rem 0.75rem;
-        border-bottom: 1px solid #f1f5f9;
+        padding: 0.7rem 0.75rem;
+        border-bottom: 1px solid #e2e8f0;
         color: #1e293b;
-        font-size: 0.85rem;
-        vertical-align: middle;
+        font-size: 0.84rem;
+        vertical-align: top;
     }
 
-    .admission-table tr:hover td {
-        background-color: #f8fafc;
-    }
+    .admission-table tbody tr:last-child td { border-bottom: 0; }
+    .admission-table tbody tr:hover td { background: #f8fafc; }
+    .admission-print-header { display: none; }
 
-    /* Dedicated Print Report Styles */
     @media print {
-        @page {
-            size: A4 landscape;
-            margin: 10mm;
-        }
+        @page { size: A4 landscape; margin: 10mm; }
 
-        body {
-            background-color: #ffffff !important;
-            color: #000000 !important;
-            font-family: Arial, Helvetica, sans-serif !important;
-            font-size: 9pt !important;
-        }
-
-        nav, header, footer, sidebar, .no-print, .print-hide {
-            display: none !important;
-        }
-
-        .admission-table-container {
-            border: none !important;
-            box-shadow: none !important;
-            border-radius: 0 !important;
-        }
-
-        .admission-table {
+        html, body {
             width: 100% !important;
+            min-width: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: #fff !important;
+            color: #000 !important;
+            font: 8pt Arial, Helvetica, sans-serif !important;
+        }
+
+        nav, header, footer, aside, .no-print, .print-hide { display: none !important; }
+        main, .student-page { width: 100% !important; max-width: none !important; margin: 0 !important; padding: 0 !important; }
+        .admission-print-header { display: block !important; margin: 0 0 8mm; border-bottom: 2px solid #1e3a8a; padding-bottom: 4mm; }
+        .admission-print-heading { display: flex; justify-content: space-between; gap: 12mm; align-items: flex-start; }
+        .admission-print-header h1 { margin: 0 0 2mm; font-size: 15pt; }
+        .admission-print-header p { margin: 1mm 0; }
+        .admission-table-container, .admission-table-scroll { overflow: visible !important; border: 0 !important; border-radius: 0 !important; }
+        .admission-table {
+            display: table !important;
+            width: 100% !important;
+            min-width: 0 !important;
+            table-layout: fixed !important;
             border-collapse: collapse !important;
+            font-size: 7pt !important;
         }
-
-        .admission-table th {
-            background-color: #f1f5f9 !important;
-            color: #000000 !important;
-            border: 1px solid #cbd5e1 !important;
-            padding: 5px 6px !important;
-            font-size: 8.5pt !important;
+        .admission-table thead { display: table-header-group !important; }
+        .admission-table tbody { display: table-row-group !important; }
+        .admission-table tr { display: table-row !important; break-inside: avoid !important; page-break-inside: avoid !important; }
+        .admission-table th, .admission-table td {
+            display: table-cell !important;
+            width: auto !important;
+            padding: 2mm 1.4mm !important;
+            border: 1px solid #64748b !important;
+            background: #fff !important;
+            color: #000 !important;
+            font-size: 7pt !important;
+            line-height: 1.2 !important;
+            overflow-wrap: anywhere !important;
+            white-space: normal !important;
+            text-align: left !important;
         }
-
-        .admission-table td {
-            border: 1px solid #cbd5e1 !important;
-            padding: 5px 6px !important;
-            font-size: 8pt !important;
-        }
-    }
-
-    .print-header {
-        display: none;
-    }
-
-    @media print {
-        .print-header {
-            display: block !important;
-            border-bottom: 2px solid #1e3a8a;
-            padding-bottom: 10px;
-            margin-bottom: 14px;
-        }
+        .admission-table th { background: #e2e8f0 !important; font-weight: 700 !important; }
+        .admission-table td::before { content: none !important; display: none !important; }
+        .admission-table a { color: #000 !important; text-decoration: none !important; }
+        .admission-table .admission-row-number, .admission-table .admission-number { text-align: center !important; }
+        .admission-table .admission-date { white-space: nowrap !important; }
+        .admission-print-filters { font-size: 8pt; }
     }
 </style>
 
 <div class="student-page">
-    <!-- Web Header -->
     <div class="student-page-header print-hide">
-        <div class="flex items-center space-x-3">
+        <div class="flex items-center gap-3">
             <a href="{{ url_for('students.students_list') }}" class="student-btn student-btn--secondary" title="Back to Students Directory">
-               <i class="fas fa-arrow-left" aria-hidden="true"></i> Students
+                <i class="fas fa-arrow-left" aria-hidden="true"></i> Students
             </a>
             <div>
                 <h1 class="student-page-title">Official Student Admission Book</h1>
-                <p class="student-page-description">Permanent statutory admission register of enrolled learners.</p>
+                <p class="student-page-description">Permanent admission register of enrolled learners.</p>
             </div>
         </div>
         <div class="student-toolbar">
@@ -113,59 +108,87 @@
         </div>
     </div>
 
-    <!-- Search Toolbar -->
     <div class="student-card print-hide mb-5">
-        <form method="GET" action="{{ url_for('students.admission_book') }}" class="student-card__body flex flex-col sm:flex-row gap-3">
-            <div class="relative flex-grow">
-                <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
-                    <i class="fas fa-search"></i>
-                </div>
-                <input type="text" name="q" value="{{ q or '' }}"
-                       placeholder="Search by admission number, student name, class, or guardian..."
-                       aria-label="Search the admission register"
-                       class="student-control w-full pl-10 pr-4 bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
+        <form method="GET" action="{{ url_for('students.admission_book') }}" class="student-card__body grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3 items-end">
+            <label class="xl:col-span-2">
+                <span class="block text-sm font-semibold text-gray-700 mb-1">Search register</span>
+                <input type="search" name="q" value="{{ q or '' }}"
+                       placeholder="Admission no., learner, guardian, phone..."
+                       aria-label="Search admission number, learner, guardian or phone"
+                       class="student-control w-full">
+            </label>
+            <label>
+                <span class="block text-sm font-semibold text-gray-700 mb-1">Class</span>
+                <select name="class_filter" class="student-control w-full">
+                    <option value="">All classes</option>
+                    {% for class_item in classes %}
+                    <option value="{{ class_item.display_name }}" {% if class_filter == class_item.display_name %}selected{% endif %}>{{ class_item.display_name }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>
+                <span class="block text-sm font-semibold text-gray-700 mb-1">Record status</span>
+                <select name="status" class="student-control w-full">
+                    <option value="" {% if not status_filter %}selected{% endif %}>All statuses</option>
+                    <option value="ACTIVE" {% if status_filter == 'ACTIVE' %}selected{% endif %}>Active</option>
+                    <option value="BLOCKED" {% if status_filter == 'BLOCKED' %}selected{% endif %}>Blocked</option>
+                </select>
+            </label>
+            <div class="grid grid-cols-2 gap-2 xl:col-span-2">
+                <label>
+                    <span class="block text-sm font-semibold text-gray-700 mb-1">Admitted from</span>
+                    <input type="date" name="start_date" value="{{ start_date or '' }}" class="student-control w-full">
+                </label>
+                <label>
+                    <span class="block text-sm font-semibold text-gray-700 mb-1">Admitted to</span>
+                    <input type="date" name="end_date" value="{{ end_date or '' }}" class="student-control w-full">
+                </label>
             </div>
-            <div class="student-toolbar">
-                <button type="submit" class="student-btn student-btn--primary">
-                    Search
-                </button>
-                {% if q %}
-                <a href="{{ url_for('students.admission_book') }}" class="student-btn student-btn--secondary">
-                    Reset
-                </a>
+            <div class="student-toolbar xl:col-span-3 xl:justify-end">
+                <button type="submit" class="student-btn student-btn--primary">Apply filters</button>
+                {% if q or class_filter or status_filter or start_date or end_date %}
+                <a href="{{ url_for('students.admission_book') }}" class="student-btn student-btn--secondary">Clear</a>
                 {% endif %}
             </div>
         </form>
     </div>
 
-    <!-- Printable Official Header -->
-    <div class="print-header">
-        <div class="flex justify-between items-start">
+    <div class="admission-print-header" aria-hidden="true">
+        <div class="admission-print-heading">
             <div>
-                <h1 class="text-xl font-bold uppercase text-purple-900 tracking-wide">OFFICIAL STATUTORY ADMISSION REGISTER</h1>
-                <p class="text-xs text-gray-600">Generated on: {{ now.strftime('%d %b %Y %H:%M') if now is defined and now and now.strftime is defined else '' }}</p>
+                <h1>Official Student Admission Register</h1>
+                <p>{{ school.school_name }}</p>
+                <p>Generated: {{ now.strftime('%d %b %Y %H:%M') if now is defined and now and now.strftime is defined else '' }}</p>
             </div>
-            <div class="text-right text-xs text-gray-600">
-                <p>CONFIDENTIAL ADMINISTRATIVE RECORD</p>
-                <p>Total Enrolled: {{ students|length }}</p>
+            <div class="admission-print-filters">
+                <p><strong>Records:</strong> {{ students|length }}</p>
+                {% if q %}<p><strong>Search:</strong> {{ q }}</p>{% endif %}
+                {% if class_filter %}<p><strong>Class:</strong> {{ class_filter }}</p>{% endif %}
+                {% if status_filter %}<p><strong>Status:</strong> {{ status_filter|title }}</p>{% endif %}
+                {% if start_date or end_date %}<p><strong>Admission date:</strong> {{ start_date or 'Any' }} to {{ end_date or 'Any' }}</p>{% endif %}
             </div>
         </div>
     </div>
 
-    <!-- Table Container -->
     <div class="admission-table-container student-card">
-        <div>
+        <div class="admission-table-scroll">
             <table class="admission-table student-table w-full text-left border-collapse">
-                <caption class="sr-only">Official student admission register</caption>
+                <caption class="sr-only">Official student admission register. {{ students|length }} record(s).</caption>
+                <colgroup>
+                    <col style="width:4%"><col style="width:8%"><col style="width:9%"><col style="width:18%">
+                    <col style="width:6%"><col style="width:12%"><col style="width:8%"><col style="width:16%">
+                    <col style="width:12%"><col style="width:7%">
+                </colgroup>
                 <thead>
                     <tr>
-                        <th scope="col" class="w-10 text-center">#</th>
-                        <th scope="col">Adm No</th>
-                        <th scope="col">Full Name</th>
+                        <th scope="col">#</th>
+                        <th scope="col">Admission No.</th>
+                        <th scope="col">Admission Date</th>
+                        <th scope="col">Learner Name</th>
                         <th scope="col">Gender</th>
                         <th scope="col">Class / Stream</th>
                         <th scope="col">Category</th>
-                        <th scope="col">Guardian Name</th>
+                        <th scope="col">Parent / Guardian</th>
                         <th scope="col">Guardian Phone</th>
                         <th scope="col">Status</th>
                     </tr>
@@ -173,43 +196,44 @@
                 <tbody>
                     {% for s in students %}
                     <tr class="student-row">
-                        <td data-label="#" class="text-center font-medium text-gray-400 text-xs">{{ loop.index }}</td>
-                        <td data-label="Admission No" class="font-mono font-bold text-purple-700">{{ s.AdmNo }}</td>
-                        <td data-label="Full Name" class="font-bold text-gray-900">
-                            <a href="{{ url_for('students.student_profile', admno=s.AdmNo) }}" class="hover:underline text-gray-900 print:no-underline">
-                                {{ s.FName }} {{ s.MName if s.MName else '' }} {{ s.SName if s.SName else '' }}
-                            </a>
+                        <td data-label="#" class="admission-row-number">{{ loop.index }}</td>
+                        <td data-label="Admission No." class="admission-number font-mono font-bold">{{ s.AdmNo if s.AdmNo is not none else 'Not recorded' }}</td>
+                        <td data-label="Admission Date" class="admission-date">
+                            {% if s.Date_Adm %}
+                                {{ s.Date_Adm.strftime('%d %b %Y') if s.Date_Adm.strftime is defined else s.Date_Adm }}
+                            {% else %}Not recorded{% endif %}
                         </td>
-                        <td data-label="Gender" class="text-xs">{% if s.Sex is none or s.Sex in ('', '-') %}Not recorded{% else %}{{ s.Sex }}{% endif %}</td>
-                        <td data-label="Class / Stream" class="text-xs font-semibold text-gray-700">
-                            {{ s.class_name or 'Unassigned' }} {{ s.stream if s.stream else '' }}
-                        </td>
-                        <td data-label="Category" class="text-xs text-gray-600">{{ s.category or 'Not recorded' }}</td>
-                        <td data-label="Guardian Name" class="text-xs text-gray-800 font-medium">{% if s.pName is none or s.pName in ('', '-') %}Not recorded{% else %}{{ s.pName }}{% endif %}</td>
-                        <td data-label="Guardian Phone" class="text-xs font-mono text-gray-700">{% if s.parent_phone is none or s.parent_phone in ('', '-') %}Not recorded{% else %}{{ s.parent_phone }}{% endif %}</td>
-                        <td data-label="Status">
-                            {% if s.blocked == 'YES' %}
-                                <span class="student-badge student-badge--danger print:text-black">Blocked</span>
+                        <td data-label="Learner Name" class="font-semibold">
+                            {% if s.AdmNo is not none %}
+                                <a href="{{ url_for('students.student_profile', admno=s.AdmNo) }}">
+                                    {{ s.FName or '' }}{% if s.MName %} {{ s.MName }}{% endif %}{% if s.SName %} {{ s.SName }}{% endif %}
+                                </a>
                             {% else %}
-                                <span class="student-badge student-badge--success print:text-black">Active</span>
+                                {{ s.FName or '' }}{% if s.MName %} {{ s.MName }}{% endif %}{% if s.SName %} {{ s.SName }}{% endif %}
                             {% endif %}
+                        </td>
+                        <td data-label="Gender">{{ s.Sex or 'Not recorded' }}</td>
+                        <td data-label="Class / Stream">
+                            {% if s.class_name %}{{ s.class_name }}{% if s.stream %} – {{ s.stream }}{% endif %}{% else %}Unassigned{% endif %}
+                        </td>
+                        <td data-label="Category">{{ s.category or 'Not recorded' }}</td>
+                        <td data-label="Parent / Guardian">{{ s.pName or 'Not recorded' }}</td>
+                        <td data-label="Guardian Phone">{{ s.parent_phone or 'Not recorded' }}</td>
+                        <td data-label="Status">
+                            {% if s.blocked == 'YES' %}Blocked{% elif s.blocked in ('NO', none, '') %}Active{% else %}{{ s.blocked }}{% endif %}
                         </td>
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="9" class="text-center py-12 text-gray-500">
-                            <i class="fas fa-book text-4xl text-gray-300 mb-3"></i>
-                            <p class="font-medium text-gray-600">No admission records found</p>
-                        </td>
+                        <td colspan="10" class="text-center py-10 text-gray-500">No admission records match these filters.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
-
-        <div class="print-hide px-4 py-3 bg-gray-50 border-t border-gray-200 text-xs text-gray-500 flex justify-between items-center">
-            <span>Showing {{ students|length }} record(s)</span>
-            <span>Official Admission Register</span>
+        <div class="print-hide px-4 py-3 bg-gray-50 border-t border-gray-200 text-sm text-gray-600 flex justify-between items-center">
+            <span>{{ students|length }} admission record(s)</span>
+            <span>Admission number and date are part of the permanent register.</span>
         </div>
     </div>
 </div>

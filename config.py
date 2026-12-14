@@ -1,6 +1,7 @@
 import os
 import urllib.parse as urlparse
 from pathlib import Path
+from sqlalchemy.engine import URL
 
 # Load .env file if present (for local development). Production should set real env vars.
 def _load_local_env():
@@ -79,14 +80,23 @@ class Config:
     DB_PASSWORD = _env_db_password or ''
     DB_NAME = _env_db_name or ''
 
-    quoted_password = urlparse.quote_plus(DB_PASSWORD)
-    DEFAULT_DB_URI = f"mysql+pymysql://{DB_USER}:{quoted_password}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
+    # Build the URI from raw components so reserved characters in credentials
+    # are escaped correctly by SQLAlchemy rather than interpolated into a URL.
+    DEFAULT_DB_URL = URL.create(
+        drivername='mysql+pymysql',
+        username=DB_USER,
+        password=DB_PASSWORD,
+        host=DB_HOST,
+        port=DB_PORT,
+        database=DB_NAME,
+    )
 
     if 'skysql.com' in DB_HOST.lower():
         ca_path = os.path.join(os.path.dirname(__file__), 'globalsignrootca.pem')
         if os.path.exists(ca_path):
-            separator = '&' if '?' in DEFAULT_DB_URI else '?'
-            DEFAULT_DB_URI += f"{separator}ssl_ca={ca_path}"
+            DEFAULT_DB_URL = DEFAULT_DB_URL.update_query_dict({'ssl_ca': ca_path})
+
+    DEFAULT_DB_URI = DEFAULT_DB_URL.render_as_string(hide_password=False)
 
     SQLALCHEMY_DATABASE_URI = _normalize_sqlalchemy_uri(os.environ.get("SQLALCHEMY_DATABASE_URI", DEFAULT_DB_URI))
     _parsed_db_settings = _parse_connection_settings(SQLALCHEMY_DATABASE_URI)

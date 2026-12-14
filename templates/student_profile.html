@@ -373,21 +373,48 @@
             <!-- Tab 3: Uniforms -->
             <div id="tab-uniform" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-uniform-btn" tabindex="0" hidden>
                 <div class="student-card">
-                    <h3 class="font-bold text-gray-900 text-sm mb-4">Uniform Issuance History</h3>
-                    {% if issuance_history %}
-                    <div class="space-y-2">
-                        {% for receipt in issuance_history %}
-                        <div class="flex items-center justify-between p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs">
-                            <div>
-                                <span class="font-mono font-bold text-indigo-700 block">Receipt: {{ receipt.receipt_no }}</span>
-                                <span class="text-gray-500 text-[10px]">Issued on {{ display_profile_date(receipt.issued_on) }}</span>
-                            </div>
-                            <span class="font-bold text-gray-900">KES {{ (receipt.total or 0)|currency }}</span>
+                    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                        <div>
+                            <h3 class="font-bold text-gray-900 text-sm">Uniform Issuance History</h3>
+                            <p class="text-xs text-gray-500 mt-1">Review previous issues or start an issuance for this student.</p>
                         </div>
+                        <a href="{{ url_for('inventory.issue_uniform', admno=student.AdmNo) }}"
+                           class="student-btn student-btn--primary"
+                           aria-label="Issue uniform to {{ student.full_name or student.FName }}">
+                            <i class="fas fa-shirt" aria-hidden="true"></i> Issue Uniform
+                        </a>
+                    </div>
+                    {% if issuance_history %}
+                    <div class="overflow-x-auto">
+                    <table class="student-table w-full text-left border-collapse">
+                        <caption class="sr-only">Uniform issuance receipts for {{ student.full_name or student.FName }}</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Receipt</th>
+                                <th scope="col">Issued On</th>
+                                <th scope="col" class="text-right">Total</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        {% for receipt in issuance_history %}
+                        <tr>
+                            <td class="font-mono font-semibold text-indigo-700">
+                                <a href="{{ url_for('inventory.receipt', receipt_no=receipt.receipt_no) }}" class="hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
+                                    {{ receipt.receipt_no }}
+                                </a>
+                            </td>
+                            <td>{{ display_profile_date(receipt.issued_on) }}</td>
+                            <td class="text-right font-semibold text-gray-900">KES {{ (receipt.total or 0)|currency }}</td>
+                        </tr>
                         {% endfor %}
+                        </tbody>
+                    </table>
                     </div>
                     {% else %}
-                    <p class="text-xs text-gray-400 italic">No uniform issuance records found.</p>
+                    <div class="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-4 py-5 text-center">
+                        <p class="text-sm font-medium text-gray-700">No uniform issuance records yet</p>
+                        <p class="text-xs text-gray-500 mt-1">Use Issue Uniform to open the existing issuance workflow for this student.</p>
+                    </div>
                     {% endif %}
                 </div>
             </div>

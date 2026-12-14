@@ -28,6 +28,20 @@ class StudentService:
         """, (self.school_id,))
         return cursor.fetchall()
 
+    def get_admission_register_classes(self):
+        """Include archived classes so historical admissions remain filterable."""
+        cursor = self.connection.cursor()
+        cursor.execute("""
+            SELECT DISTINCT
+                COALESCE(NULLIF(TRIM(display_name), ''), TRIM(class_name)) AS display_name
+            FROM classes
+            WHERE school_id = %s
+              AND COALESCE(NULLIF(TRIM(display_name), ''), TRIM(class_name)) IS NOT NULL
+              AND COALESCE(NULLIF(TRIM(display_name), ''), TRIM(class_name)) != ''
+            ORDER BY display_name
+        """, (self.school_id,))
+        return cursor.fetchall()
+
     def get_transport_routes(self):
         cursor = self.connection.cursor()
         cursor.execute("""SELECT tr.id, tr.name, tr.amount FROM transport_routes tr
@@ -539,6 +553,101 @@ class StudentService:
             sql += " LIMIT 500"
 
         cursor.execute(sql, tuple(full_params))
+        return cursor.fetchall()
+
+    def get_admission_register(self, query=None, class_filter=None, status_filter=None,
+                               start_date=None, end_date=None):
+        """Return the complete school admission register with optional filters.
+
+        This intentionally does not apply the current-year or 500-row limit used
+        by the operational student directory: the admission register is a
+        permanent record of every learner admitted to this school.
+        """
+        cursor = self.connection.cursor()
+        where_clauses = ["s.school_id = %s"]
+        params = [self.school_id]
+
+        if query:
+            where_clauses.append("""(
+                CAST(s.AdmNo AS CHAR) LIKE %s
+                OR CONCAT_WS(' ', COALESCE(s.FName, ''), COALESCE(s.MName, ''), COALESCE(s.SName, '')) LIKE %s
+                OR COALESCE(p.pName, '') LIKE %s
+                OR COALESCE(p.phone1, '') LIKE %s
+                OR COALESCE(c_current.display_name, c_current.class_name,
+                            c_legacy.display_name, c_legacy.class_name, '') LIKE %s
+            )""")
+            pattern = f"%{query}%"
+            params.extend([pattern] * 5)
+
+        if class_filter:
+            where_clauses.append("""LOWER(COALESCE(
+                NULLIF(TRIM(c_current.display_name), ''),
+                NULLIF(TRIM(c_current.class_name), ''),
+                NULLIF(TRIM(c_legacy.display_name), ''),
+                NULLIF(TRIM(c_legacy.class_name), '')
+            )) = LOWER(%s)""")
+            params.append(class_filter)
+
+        if status_filter:
+            if status_filter.upper() == 'ACTIVE':
+                where_clauses.append("(s.blocked = 'NO' OR s.blocked IS NULL OR s.blocked = '')")
+            elif status_filter.upper() == 'BLOCKED':
+                where_clauses.append("s.blocked = 'YES'")
+
+        if start_date:
+            where_clauses.append("DATE(s.Date_Adm) >= %s")
+            params.append(start_date)
+        if end_date:
+            where_clauses.append("DATE(s.Date_Adm) <= %s")
+            params.append(end_date)
+
+        cursor.execute(f"""
+            SELECT
+                s.AdmNo,
+                s.FName,
+                s.MName,
+                s.SName,
+                s.Sex,
+                s.Date_Adm,
+                s.category,
+                s.blocked,
+                s.stream,
+                p.pName,
+                p.phone1 AS parent_phone,
+                COALESCE(
+                    NULLIF(TRIM(c_current.display_name), ''),
+                    NULLIF(TRIM(c_current.class_name), ''),
+                    NULLIF(TRIM(c_legacy.display_name), ''),
+                    NULLIF(TRIM(c_legacy.class_name), '')
+                ) AS class_name
+            FROM studentinfo s
+            LEFT JOIN parentinfo p
+                ON s.parentID = p.parentid AND s.school_id = p.school_id
+            LEFT JOIN class_allocation modern_ca
+                ON s.AdmNo = modern_ca.student_id
+                AND modern_ca.is_current = TRUE
+                AND s.school_id = modern_ca.school_id
+            LEFT JOIN classes c_current
+                ON modern_ca.class_id = c_current.classID
+                AND modern_ca.school_id = c_current.school_id
+            LEFT JOIN classallocation legacy_ca
+                ON legacy_ca.allocationID = (
+                    SELECT ca.allocationID
+                    FROM classallocation ca
+                    WHERE ca.AdmNo = s.AdmNo AND ca.school_id = s.school_id
+                    ORDER BY ca.AllcDate DESC, ca.allocationID DESC
+                    LIMIT 1
+                )
+            LEFT JOIN classes c_legacy
+                ON legacy_ca.classID = c_legacy.classID
+                AND legacy_ca.school_id = s.school_id
+            WHERE {' AND '.join(where_clauses)}
+            ORDER BY
+                CASE WHEN s.Date_Adm IS NULL THEN 1 ELSE 0 END,
+                s.Date_Adm ASC,
+                CAST(s.AdmNo AS UNSIGNED) ASC,
+                s.AdmNo ASC
+        """, tuple(params))
         return cursor.fetchall()
 
     def get_student_academic_history(self, admno):
