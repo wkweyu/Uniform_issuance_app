@@ -76,7 +76,6 @@ For each PR record: date, PR/commit, files changed, page(s), authorization bound
 - Updated the shared Student stylesheet to enforce hidden tab-panel visibility and size the six-tab desktop grid. Mobile retains a two-column tab layout.
 - Validation: `python -m pytest tests/test_students.py tests/test_blueprint_route_integration.py -q` — 220 passed; `node --check` passed for the profile inline script; `git diff --check` passed for the changed template and CSS.
 - Live authenticated browser review of click behavior and desktop/mobile layout remains pending; automated route tests do not exercise browser JavaScript.
-- Live authenticated browser review of click behavior and desktop/mobile layout remains pending; automated route tests do not exercise browser JavaScript.
 
 ## 2026-12-14 — Admission register completeness and print correction
 
