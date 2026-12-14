@@ -154,83 +154,86 @@
                 </div>
             </div>
 
-            <!-- Parent & Emergency Details Card -->
-            <div class="student-card student-profile-detail p-4">
-                <h3 class="font-bold text-gray-900 text-sm mb-4 flex items-center">
-                    <i class="fas fa-users text-blue-600 mr-2"></i> Parent & Guardian Information
-                </h3>
-                <div class="space-y-3.5 text-xs">
-                    <div>
-                        <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Guardian Name</span>
-                        <span class="font-bold text-gray-900 text-sm">{{ display_profile_value(student.parent_name if student.parent_name is defined and student.parent_name is not none and student.parent_name|string|trim != '' else student.pName) }}</span>
-                    </div>
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Phone Number</span>
-                            <span class="font-mono font-bold text-blue-600">{{ display_profile_value(student.parent_phone if student.parent_phone is defined and student.parent_phone is not none and student.parent_phone|string|trim != '' else student.phone1) }}</span>
-                        </div>
-                        <div>
-                            <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">National ID</span>
-                            <span class="font-mono font-bold text-gray-800">{{ display_profile_value(student.parent_id if student.parent_id is defined and student.parent_id is not none and student.parent_id|string|trim != '' else student.nationalID) }}</span>
-                        </div>
-                    </div>
-                    <div>
-                        <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Email Address</span>
-                        <span class="font-medium text-gray-700">{{ display_profile_value(student.parent_email if student.parent_email is defined and student.parent_email is not none and student.parent_email|string|trim != '' else student.email) }}</span>
-                    </div>
-                    <div>
-                        <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Residence / Town</span>
-                        <span class="font-medium text-gray-700">{{ display_profile_value(student.hometown if student.hometown is defined and student.hometown is not none and student.hometown|string|trim != '' else student.home_address) }}</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Family & Siblings Card -->
-            <div class="student-card student-profile-detail p-4">
-                <h3 class="font-bold text-gray-900 text-sm mb-3 flex items-center">
-                    <i class="fas fa-child text-indigo-600 mr-2"></i> Enrolled Family Siblings
-                </h3>
-                {% if siblings %}
-                <div class="space-y-2">
-                    {% for sib in siblings %}
-                    <a href="{{ url_for('students.student_profile', admno=sib.AdmNo) }}" class="flex items-center justify-between p-2.5 bg-gray-50 border border-gray-200 rounded-xl hover:bg-blue-50 hover:border-blue-200 transition">
-                        <div>
-                            <div class="font-bold text-xs text-gray-900">{{ sib.FName }} {{ sib.LName or sib.SName or '' }}</div>
-                            <div class="text-[10px] text-gray-500">{{ sib.class_name or 'N/A' }}</div>
-                        </div>
-                        <span class="font-mono text-xs font-bold text-blue-600">#{{ sib.AdmNo }}</span>
-                    </a>
-                    {% endfor %}
-                </div>
-                {% else %}
-                <p class="text-xs text-gray-400 italic">No other enrolled siblings detected for this guardian phone number.</p>
-                {% endif %}
-            </div>
         </div>
 
         <!-- Right Column: Navigation Tabs & Information Sections -->
         <div class="lg:col-span-2 space-y-6">
             <!-- Navigation Tabs Bar -->
             <div class="student-card student-profile-tabs" role="tablist" aria-label="Student profile sections">
-                <button type="button" role="tab" aria-selected="true" aria-controls="tab-academic" onclick="switchTab('academic')" id="tab-academic-btn" class="student-profile-tab">
+                <button type="button" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0" data-profile-tab="overview" id="tab-overview-btn" class="student-profile-tab">
+                    <i class="fas fa-user mr-1.5"></i> Overview
+                </button>
+                <button type="button" role="tab" aria-selected="false" aria-controls="tab-academic" tabindex="-1" data-profile-tab="academic" id="tab-academic-btn" class="student-profile-tab">
                     <i class="fas fa-graduation-cap mr-1.5"></i> Academic
                 </button>
-                <button type="button" role="tab" aria-selected="false" aria-controls="tab-fees" onclick="switchTab('fees')" id="tab-fees-btn" class="student-profile-tab">
+                <button type="button" role="tab" aria-selected="false" aria-controls="tab-fees" tabindex="-1" data-profile-tab="fees" id="tab-fees-btn" class="student-profile-tab">
                     <i class="fas fa-file-invoice-dollar mr-1.5 text-emerald-600"></i> Fee Statement
                 </button>
-                <button type="button" role="tab" aria-selected="false" aria-controls="tab-uniform" onclick="switchTab('uniform')" id="tab-uniform-btn" class="student-profile-tab">
+                <button type="button" role="tab" aria-selected="false" aria-controls="tab-uniform" tabindex="-1" data-profile-tab="uniform" id="tab-uniform-btn" class="student-profile-tab">
                     <i class="fas fa-shirt mr-1.5 text-indigo-600"></i> Uniforms
                 </button>
-                <button type="button" role="tab" aria-selected="false" aria-controls="tab-subjects" onclick="switchTab('subjects')" id="tab-subjects-btn" class="student-profile-tab">
+                <button type="button" role="tab" aria-selected="false" aria-controls="tab-subjects" tabindex="-1" data-profile-tab="subjects" id="tab-subjects-btn" class="student-profile-tab">
                     <i class="fas fa-book-open mr-1.5 text-purple-600"></i> Subjects
                 </button>
-                <button type="button" role="tab" aria-selected="false" aria-controls="tab-exams" onclick="switchTab('exams')" id="tab-exams-btn" class="student-profile-tab">
+                <button type="button" role="tab" aria-selected="false" aria-controls="tab-exams" tabindex="-1" data-profile-tab="exams" id="tab-exams-btn" class="student-profile-tab">
                     <i class="fas fa-chart-line mr-1.5 text-red-600"></i> Exams
                 </button>
             </div>
 
+            <div id="tab-overview" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-overview-btn" tabindex="0">
+                <div class="student-card student-profile-detail p-4 mb-4">
+                    <h3 class="font-bold text-gray-900 text-sm mb-4 flex items-center">
+                        <i class="fas fa-users text-blue-600 mr-2"></i> Parent & Guardian Information
+                    </h3>
+                    <div class="space-y-3.5 text-xs">
+                        <div>
+                            <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Guardian Name</span>
+                            <span class="font-bold text-gray-900 text-sm">{{ display_profile_value(student.parent_name if student.parent_name is defined and student.parent_name is not none and student.parent_name|string|trim != '' else student.pName) }}</span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Phone Number</span>
+                                <span class="font-mono font-bold text-blue-600">{{ display_profile_value(student.parent_phone if student.parent_phone is defined and student.parent_phone is not none and student.parent_phone|string|trim != '' else student.phone1) }}</span>
+                            </div>
+                            <div>
+                                <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">National ID</span>
+                                <span class="font-mono font-bold text-gray-800">{{ display_profile_value(student.parent_id if student.parent_id is defined and student.parent_id is not none and student.parent_id|string|trim != '' else student.nationalID) }}</span>
+                            </div>
+                        </div>
+                        <div>
+                            <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Email Address</span>
+                            <span class="font-medium text-gray-700">{{ display_profile_value(student.parent_email if student.parent_email is defined and student.parent_email is not none and student.parent_email|string|trim != '' else student.email) }}</span>
+                        </div>
+                        <div>
+                            <span class="text-gray-400 block font-semibold mb-0.5 uppercase tracking-wider text-[10px]">Residence / Town</span>
+                            <span class="font-medium text-gray-700">{{ display_profile_value(student.hometown if student.hometown is defined and student.hometown is not none and student.hometown|string|trim != '' else student.home_address) }}</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="student-card student-profile-detail p-4">
+                    <h3 class="font-bold text-gray-900 text-sm mb-3 flex items-center">
+                        <i class="fas fa-child text-indigo-600 mr-2"></i> Enrolled Family Siblings
+                    </h3>
+                    {% if siblings %}
+                    <div class="space-y-2">
+                        {% for sib in siblings %}
+                        <a href="{{ url_for('students.student_profile', admno=sib.AdmNo) }}" class="flex items-center justify-between p-2.5 bg-gray-50 border border-gray-200 rounded-xl hover:bg-blue-50 hover:border-blue-200 transition">
+                            <div>
+                                <div class="font-bold text-xs text-gray-900">{{ sib.FName }} {{ sib.LName or sib.SName or '' }}</div>
+                                <div class="text-[10px] text-gray-500">{{ sib.class_name or 'N/A' }}</div>
+                            </div>
+                            <span class="font-mono text-xs font-bold text-blue-600">#{{ sib.AdmNo }}</span>
+                        </a>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <p class="text-xs text-gray-400 italic">No other enrolled siblings detected for this guardian phone number.</p>
+                    {% endif %}
+                </div>
+            </div>
+
             <!-- Tab 1: Academic History -->
-            <div id="tab-academic" class="tab-pane student-profile-panel" role="tabpanel" aria-labelledby="tab-academic-btn" tabindex="0">
+            <div id="tab-academic" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-academic-btn" tabindex="0" hidden>
                 <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Class Allocations & History</h3>
                     {% if academic_history %}
@@ -260,7 +263,7 @@
             </div>
 
             <!-- Tab 2: Fees -->
-            <div id="tab-fees" class="tab-pane student-profile-panel hidden" role="tabpanel" aria-labelledby="tab-fees-btn" tabindex="0">
+            <div id="tab-fees" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-fees-btn" tabindex="0" hidden>
                 <div class="student-card p-4 space-y-4">
                     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-gray-100 pb-4">
                         <div>
@@ -368,7 +371,7 @@
             </div>
 
             <!-- Tab 3: Uniforms -->
-            <div id="tab-uniform" class="tab-pane student-profile-panel hidden" role="tabpanel" aria-labelledby="tab-uniform-btn" tabindex="0">
+            <div id="tab-uniform" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-uniform-btn" tabindex="0" hidden>
                 <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Uniform Issuance History</h3>
                     {% if issuance_history %}
@@ -390,7 +393,7 @@
             </div>
 
             <!-- Tab 4: Subjects -->
-            <div id="tab-subjects" class="tab-pane student-profile-panel hidden" role="tabpanel" aria-labelledby="tab-subjects-btn" tabindex="0">
+            <div id="tab-subjects" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-subjects-btn" tabindex="0" hidden>
                 <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Enrolled Academic Subjects</h3>
                     {% if subjects %}
@@ -412,7 +415,7 @@
             </div>
 
             <!-- Tab 5: Exams -->
-            <div id="tab-exams" class="tab-pane student-profile-panel hidden" role="tabpanel" aria-labelledby="tab-exams-btn" tabindex="0">
+            <div id="tab-exams" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-exams-btn" tabindex="0" hidden>
                 <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Exam Performance Summary</h3>
                     {% if exam_summaries %}
@@ -513,31 +516,48 @@
 </div>
 
 <script>
-    function switchTab(tabId) {
-        const profile = document.querySelector('.student-profile');
+    const profile = document.querySelector('.student-profile');
+    const tabList = profile && profile.querySelector('.student-profile-tabs');
+
+    function activateStudentProfileTab(tabId, moveFocus = false) {
         if (!profile) return;
+        const selectedButton = profile.querySelector(`[data-profile-tab="${tabId}"]`);
+        const selectedPanel = profile.querySelector(`#tab-${tabId}`);
+        if (!selectedButton || !selectedPanel) return;
 
-        profile.querySelectorAll('.tab-pane').forEach(panel => panel.classList.add('hidden'));
-        profile.querySelectorAll('[role="tab"]').forEach(button => button.setAttribute('aria-selected', 'false'));
+        profile.querySelectorAll('[role="tab"]').forEach(button => {
+            const isSelected = button === selectedButton;
+            button.setAttribute('aria-selected', String(isSelected));
+            button.tabIndex = isSelected ? 0 : -1;
+        });
+        profile.querySelectorAll('[role="tabpanel"]').forEach(panel => {
+            panel.hidden = panel !== selectedPanel;
+        });
 
-        const panel = profile.querySelector(`#tab-${tabId}`);
-        const button = profile.querySelector(`#tab-${tabId}-btn`);
-        if (!panel || !button) return;
-        panel.classList.remove('hidden');
-        button.setAttribute('aria-selected', 'true');
+        if (moveFocus) selectedButton.focus();
     }
 
-    document.querySelectorAll('.student-profile [role="tab"]').forEach((button, index, buttons) => {
-        button.addEventListener('keydown', event => {
-            let nextIndex = index;
-            if (event.key === 'ArrowRight') nextIndex = (index + 1) % buttons.length;
-            else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + buttons.length) % buttons.length;
+    if (tabList) {
+        tabList.addEventListener('click', event => {
+            const button = event.target.closest('[role="tab"][data-profile-tab]');
+            if (button && tabList.contains(button)) activateStudentProfileTab(button.dataset.profileTab);
+        });
+
+        tabList.addEventListener('keydown', event => {
+            const buttons = Array.from(tabList.querySelectorAll('[role="tab"]'));
+            const focusedButton = event.target.closest('[role="tab"]');
+            const currentIndex = buttons.indexOf(focusedButton);
+            if (currentIndex < 0) return;
+
+            let nextIndex = currentIndex;
+            if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % buttons.length;
+            else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
             else if (event.key === 'Home') nextIndex = 0;
             else if (event.key === 'End') nextIndex = buttons.length - 1;
             else return;
+
             event.preventDefault();
-            buttons[nextIndex].focus();
-            buttons[nextIndex].click();
+            activateStudentProfileTab(buttons[nextIndex].dataset.profileTab, true);
         });
     }
 </script>

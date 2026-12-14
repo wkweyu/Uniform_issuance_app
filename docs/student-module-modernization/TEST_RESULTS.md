@@ -89,3 +89,22 @@ Result: **220 passed** in 52.07 seconds. One pre-existing pytest cache permissio
 Jinja compilation: all eight changed Student templates compiled successfully through the Flask application environment.
 
 Manual form submission, invalid-input, keyboard, responsive, import preview, and role checks remain pending. The automated tests do not replace these operator checks.
+
+## Student modernization follow-up verification — 2026-12-14
+
+Command:
+
+```text
+python -m pytest tests/test_students.py tests/test_blueprint_route_integration.py -q
+```
+
+Result: **220 passed** in 51.55 seconds. Pytest reported one cache warning because the existing `.pytest_cache` directory is not writable; the test run completed successfully.
+
+The operator has since confirmed that application login works again. This does not substitute for the page-by-page post-deployment checks below. Authenticated browser access was not available in this review, so visual, keyboard, print, role, and performance checks remain pending. The Student screens should be smoke-tested after login and the checklists updated with actual results.
+
+## Profile tab correction — 2026-12-14
+
+- `python -m pytest tests/test_students.py tests/test_blueprint_route_integration.py -q`: **220 passed** in 50.92 seconds; one pre-existing pytest cache permission warning.
+- `node --check` on the extracted `student_profile.html` inline script: **passed**.
+- `git diff --check -- templates/student_profile.html static/css/student-erp.css`: **passed**.
+- Browser click, keyboard, and responsive checks: **PENDING**. No authenticated browser automation is available in this workspace, and the app’s browser interaction cannot be proven by the Python route tests.

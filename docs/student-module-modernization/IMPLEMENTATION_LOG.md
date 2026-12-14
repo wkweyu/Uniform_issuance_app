@@ -67,3 +67,12 @@ For each PR record: date, PR/commit, files changed, page(s), authorization bound
 - No routes, controllers, services, models, queries, permissions, schema, or workflow rules changed.
 - All eight changed Student Jinja templates compiled successfully. Targeted Student and route integration tests: 220 passed; the existing pytest cache access warning remains.
 - Manual responsive, keyboard, validation, print, and role review remain pending.
+
+## 2026-12-14 — Student profile tab behavior correction
+
+- Follow-up review against the planned profile workspace found that the profile tabs depended on inline click handlers and toggling Tailwind's `.hidden` class. The guardian and siblings cards also remained permanently stacked in the left column, so switching sections could not shorten the overall profile page.
+- Replaced the tab wiring with a delegated click handler, native `hidden` panel state, synchronized ARIA/tab focus state, and Left/Right/Home/End keyboard selection.
+- Moved the existing guardian and siblings cards into a new Overview tab. Student identity, placement summary, status action, and all five existing content tabs remain available; no data, URL, or business behavior changed.
+- Updated the shared Student stylesheet to enforce hidden tab-panel visibility and size the six-tab desktop grid. Mobile retains a two-column tab layout.
+- Validation: `python -m pytest tests/test_students.py tests/test_blueprint_route_integration.py -q` — 220 passed; `node --check` passed for the profile inline script; `git diff --check` passed for the changed template and CSS.
+- Live authenticated browser review of click behavior and desktop/mobile layout remains pending; automated route tests do not exercise browser JavaScript.
