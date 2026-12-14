@@ -154,12 +154,13 @@ function submitIssuance() {
     })
     .then(data => {
       if (data.success) {
-        // handle success
+        const receiptUrl = "{{ url_for('inventory.receipt', receipt_no='__RECEIPT__') }}";
+        window.location.assign(receiptUrl.replace('__RECEIPT__', encodeURIComponent(data.receipt_no)));
       }
     })
     .catch(err => {
       console.error(err);
-      alert('Error submitting issuance');
+      alert(err.message || 'Error submitting issuance');
     });
 }
 </script>

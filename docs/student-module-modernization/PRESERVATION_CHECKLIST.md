@@ -16,11 +16,15 @@ Before inventory: title; search; class/stream, status, route, and admission-date
 
 ## Admission Register
 
-Before inventory: search/reset, print, all table columns, student links, empty state.
+Before inventory: search/reset, print, admission number, learner name, gender, class/stream, category, guardian name/primary phone, status, student links, empty state. Follow-up authorization adds the dedicated complete record query, admission date, class/status/date filters, and all-record output without changing the schema.
 
 - [ ] All before items remain available.
-- [ ] Search and student links work.
-- [ ] Print layout checked.
+- [ ] Admission date is shown as DD MMM YYYY or honestly marked Not recorded.
+- [ ] Search matches admission number, learner, guardian/primary phone, and class.
+- [ ] Class, status, and date range filters work and preserve selected values.
+- [ ] Unfiltered register count includes records beyond the former 500-row cap.
+- [ ] Print output is a landscape table with repeating headers and filter context.
+- [ ] Print pagination is checked with a full register and with filtered results.
 - [ ] Mobile view exposes all columns/values.
 - [ ] Routes and permissions unchanged.
 

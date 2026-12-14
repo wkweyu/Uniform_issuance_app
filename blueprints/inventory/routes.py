@@ -168,14 +168,37 @@ def issue_uniform():
         # Check for search by AdmNo
         admno = request.args.get('admno')
         student = service.get_student_by_admno(admno) if admno else None
-        
+
         # Get items for issuance
-        items = service.get_stock_levels() if student else []
-        
+        items = []
+        if student:
+            stock_by_name = {
+                row['item_name']: row.get('current_stock', 0)
+                for row in service.get_stock_levels()
+            }
+            items = service.get_uniform_items_for_group(student.get('class_group'))
+            for item in items:
+                item['stock'] = stock_by_name.get(item['item_name'], 0)
+
         # Get term info
         term_info = service.get_current_term()
-        
-        return render_template('issue_form.html', student=student, items=items, term=term_info)
+
+        student_name = ' '.join(
+            str(student.get(part) or '').strip()
+            for part in ('FName', 'MName', 'SName')
+            if str(student.get(part) or '').strip()
+        ) if student else ''
+        return render_template(
+            'issue_form.html',
+            student=student,
+            items=items,
+            term_info=term_info,
+            student_name=student_name,
+            class_name=student.get('display_name', '') if student else '',
+            admno=student.get('AdmNo', '') if student else '',
+            year=term_info.get('year') if term_info else '',
+            term=term_info.get('term_number') if term_info else '',
+        )
     finally: connection.close()
 
 @inventory_bp.route('/submit_issuance', methods=['POST'])
@@ -193,7 +216,7 @@ def submit_issuance():
             return jsonify({'success': False, 'message': 'At least one issuance item is required.'}), 400
         receipt_no = f"UNI-{datetime.now().strftime('%m%d%H%M')}-{admno[-2:]}" # Simple generated ref, adjust logic as needed
         total_amount = 0
-        
+
         success = service.process_issuance(admno, items, session['userNo'], receipt_no, total_amount)
         if success:
             return jsonify({'success': True, 'receipt_no': receipt_no})

@@ -90,7 +90,39 @@
         .parents-table {
             width: 100% !important;
             border-collapse: collapse !important;
-            table-layout: auto !important;
+            table-layout: fixed !important;
+            display: table !important;
+        }
+
+        /* Keep the official register tabular when the mobile card rules are active. */
+        .student-module .parents-table thead {
+            display: table-header-group !important;
+        }
+
+        .student-module .parents-table tbody {
+            display: table-row-group !important;
+        }
+
+        .student-module .parents-table tr {
+            display: table-row !important;
+            width: auto !important;
+            border: 0 !important;
+            padding: 0 !important;
+            box-shadow: none !important;
+        }
+
+        .student-module .parents-table th,
+        .student-module .parents-table td {
+            display: table-cell !important;
+            width: auto !important;
+            min-width: 0 !important;
+            border-radius: 0 !important;
+            text-align: left !important;
+            overflow-wrap: anywhere;
+        }
+
+        .student-module .parents-table td::before {
+            content: none !important;
         }
 
         .parents-table tr {
@@ -134,6 +166,46 @@
 
     .print-header {
         display: none;
+    }
+
+    @media (max-width: 800px) {
+        .parents-table-container {
+            overflow-x: auto;
+        }
+
+        .parents-table {
+            min-width: 1050px;
+            display: table !important;
+            table-layout: fixed;
+        }
+
+        .student-module .parents-table thead {
+            display: table-header-group !important;
+        }
+
+        .student-module .parents-table tbody {
+            display: table-row-group !important;
+        }
+
+        .student-module .parents-table tr {
+            display: table-row !important;
+            width: auto !important;
+            border: 0 !important;
+            padding: 0 !important;
+            box-shadow: none !important;
+        }
+
+        .student-module .parents-table th,
+        .student-module .parents-table td {
+            display: table-cell !important;
+            width: auto !important;
+            border-radius: 0 !important;
+            text-align: left !important;
+        }
+
+        .student-module .parents-table td::before {
+            content: none !important;
+        }
     }
 
     @media print {
@@ -235,14 +307,15 @@
             <table class="parents-table student-table w-full text-left border-collapse">
                 <caption class="sr-only">Parents and guardians register</caption>
                 <thead>
-                    <tr class="student-row">
+                    <tr>
                         <th style="width: 4%;" class="text-center">#</th>
-                        <th style="width: 22%;">Parent / Guardian Name</th>
-                        <th style="width: 14%;">Primary Phone</th>
-                        <th style="width: 12%;">National ID</th>
-                        <th style="width: 18%;">Email</th>
-                        <th style="width: 12%;">Residency</th>
-                        <th style="width: 18%;">Enrolled Children</th>
+                        <th style="width: 17%;">Parent / Guardian Name</th>
+                        <th style="width: 12%;">Primary Phone</th>
+                        <th style="width: 10%;">National ID</th>
+                        <th style="width: 17%;">Email</th>
+                        <th style="width: 11%;">Residency</th>
+                        <th style="width: 10%;">Registered Date</th>
+                        <th style="width: 19%;">Enrolled Children</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -272,6 +345,9 @@
                         <td data-label="Residency" class="text-xs text-gray-600">
                             {% if p.hometown is none or p.hometown in ('', '-') %}Not recorded{% else %}{{ p.hometown }}{% endif %}
                         </td>
+                        <td data-label="Registered Date" class="text-xs text-gray-600 whitespace-nowrap">
+                            {% if p.regDate %}{{ display_register_date(p.regDate|string) }}{% else %}Not recorded{% endif %}
+                        </td>
                         <td data-label="Enrolled Children">
                             {% if p.children %}
                                 <div class="flex flex-wrap gap-1">
@@ -288,7 +364,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="7" class="text-center py-12 text-gray-500">
+                        <td colspan="8" class="text-center py-12 text-gray-500">
                             <div class="max-w-xs mx-auto text-center">
                                 <i class="fas fa-users-slash text-4xl text-gray-300 mb-3"></i>
                                 <p class="font-medium text-gray-600">No parents or guardians found</p>

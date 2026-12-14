@@ -359,10 +359,52 @@ def admission_book():
     connection = get_db_connection()
     service = StudentService(connection)
     q = request.args.get('q', '').strip()
-    term_cur, year_cur = get_current_term_and_year()
-    students = service.get_students_list(query=q if q else None, year_cur=year_cur)
-    connection.close()
-    return render_template('admission_book.html', students=students, q=q)
+    class_filter = request.args.get('class_filter', '').strip()
+    status_filter = request.args.get('status', '').strip().upper()
+    start_date = request.args.get('start_date', '').strip()
+    end_date = request.args.get('end_date', '').strip()
+    valid_statuses = {'', 'ACTIVE', 'BLOCKED'}
+    if status_filter not in valid_statuses:
+        status_filter = ''
+
+    try:
+        if start_date:
+            start_date = date.fromisoformat(start_date).isoformat()
+        if end_date:
+            end_date = date.fromisoformat(end_date).isoformat()
+        if start_date and end_date and start_date > end_date:
+            flash('Admission date range is invalid: the start date is after the end date.', 'error')
+            start_date = end_date = ''
+        classes = service.get_admission_register_classes()
+        students = service.get_admission_register(
+            query=q or None,
+            class_filter=class_filter or None,
+            status_filter=status_filter or None,
+            start_date=start_date or None,
+            end_date=end_date or None
+        )
+    except ValueError:
+        flash('Enter valid admission dates to filter the register.', 'error')
+        start_date = end_date = ''
+        classes = service.get_admission_register_classes()
+        students = service.get_admission_register(
+            query=q or None,
+            class_filter=class_filter or None,
+            status_filter=status_filter or None
+        )
+    finally:
+        connection.close()
+
+    return render_template(
+        'admission_book.html',
+        students=students,
+        classes=classes,
+        q=q,
+        class_filter=class_filter,
+        status_filter=status_filter,
+        start_date=start_date,
+        end_date=end_date
+    )
 
 @students_bp.route('/students/parents')
 @login_required
