@@ -29,11 +29,19 @@ These rules govern presentation only. They do not authorize data cleanup, change
 - Do not introduce new financial statuses such as “Fees Due” or “Balance Cleared” without approved business rules and existing authoritative data.
 - Keep currency labels and precision consistent with current financial screens.
 
+## Attendance
+
+- Use only saved attendance rows from the Attendance module as the source for status totals and history.
+- Do not infer that a date without a saved row was present, absent, or otherwise recorded.
+- Apply date-range bounds inclusively and label the selected range clearly.
+- Preserve the source status and remarks; do not recalculate attendance percentages in the profile.
+
 ## Student and guardian information
 
 - Do not fabricate age, gender, class, guardian, route, or status values.
 - Avoid exposing more sensitive information than the current role/permission behavior.
 - Use sanitized records for screenshot evidence.
+- A repeated, non-placeholder birth-certificate number is only a possible duplicate candidate. Show its group size and up to five admission-number links so an authorized administrator can compare records; never auto-merge, overwrite, or claim identity fraud from this match alone.
 
 ## Unknown semantics
 

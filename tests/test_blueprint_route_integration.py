@@ -16,6 +16,7 @@ import blueprints.inventory.routes as inventory_routes
 import blueprints.procurement.routes as procurement_routes
 import blueprints.students.routes as students_routes
 import blueprints.students.services as students_services
+import core.tenancy as tenancy
 import blueprints.transport.routes as transport_routes
 import blueprints.classes.routes as classes_routes
 from models import School
@@ -798,8 +799,8 @@ class ClassServiceStub:
             raise self.batch_enroll_error
         return len(subject_ids or [])
 
-    def allocate_students_to_class(self, class_id, student_ids, academic_year_id=None):
-        self.calls.append(("allocate_students_to_class", class_id, student_ids, academic_year_id))
+    def allocate_students_to_class(self, class_id, student_ids, academic_year_id=None, changed_by=None):
+        self.calls.append(("allocate_students_to_class", class_id, student_ids, academic_year_id, changed_by))
         if self.allocate_students_error is not None:
             raise self.allocate_students_error
         return len(student_ids)
@@ -872,6 +873,14 @@ class ClassServiceStub:
     def get_all_streams(self):
         self.calls.append(("get_all_streams",))
         return [{"id": 1, "code": "A", "name": "Stream A"}]
+
+    def get_classes_by_year(self, year_id):
+        self.calls.append(("get_classes_by_year", year_id))
+        return [{
+            "classID": 14, "display_name": "Grade 7 A",
+            "class_group_code": "Grade 7-9", "stream_code": "A",
+            "current_student_count": 28,
+        }]
 
     def get_active_teachers(self):
         self.calls.append(("get_active_teachers",))
@@ -1011,6 +1020,506 @@ def _create_school(db_session):
     db_session.add(school)
     db_session.commit()
     return school
+
+
+def test_admission_book_route_forwards_filters_and_renders_dates_and_print_layout(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    captured = {}
+    class FixedDateTime:
+        @staticmethod
+        def now():
+            return datetime(2026, 12, 16, 12, 34)
+
+    monkeypatch.setattr(students_routes, "datetime", FixedDateTime)
+    monkeypatch.setattr(students_routes, "get_db_connection", lambda: DummyConnection())
+    actual_render_template = students_routes.render_template
+
+    class AdmissionBookServiceStub:
+        def __init__(self, _connection):
+            pass
+
+        def get_admission_register_classes(self):
+            return [{"display_name": "Grade 1 - Stream A"}]
+
+        def get_admission_register(self, **filters):
+            captured["filters"] = filters
+            return [
+                {
+                    "AdmNo": "QA-123", "Date_Adm": datetime(2026, 2, 3),
+                    "FName": "Ada", "MName": "M", "SName": "Lovelace",
+                    "Sex": "F", "class_name": "Grade 1", "stream": "A",
+                    "category": "Day", "pName": "Grace Lovelace",
+                    "parent_phone": "0700000000", "blocked": "NO",
+                },
+                {
+                    "AdmNo": "QA-124", "Date_Adm": "2020-01-03 11:00:00",
+                    "FName": "Sam", "MName": "", "SName": "Example",
+                    "Sex": "M", "class_name": "Grade 2", "stream": "B",
+                    "category": "Boarding", "pName": "Guardian Example",
+                    "parent_phone": "0700000001", "blocked": "NO",
+                },
+            ]
+
+    monkeypatch.setattr(students_routes, "StudentService", AdmissionBookServiceStub)
+
+    def capture_render(template, **context):
+        captured["template"] = template
+        return actual_render_template(template, **context)
+
+    monkeypatch.setattr(students_routes, "render_template", capture_render)
+    response = client.get(
+        "/students/admission-book?q=Ada&class_filter=Grade+1+-+Stream+A&status=ACTIVE"
+        "&start_date=2026-01-01&end_date=2026-12-31"
+    )
+
+    assert response.status_code == 200
+    assert captured["template"] == "admission_book.html"
+    assert captured["filters"] == {
+        "query": "Ada", "class_filter": "Grade 1 - Stream A",
+        "status_filter": "ACTIVE", "start_date": "2026-01-01",
+        "end_date": "2026-12-31",
+    }
+    assert b"Admission Date" in response.data
+    assert b"03 Feb 2026" in response.data
+    assert b"03 Jan 2020, 11:00" in response.data
+    assert b'name="q" value="Ada"' in response.data
+    assert b'value="Grade 1 - Stream A" selected' in response.data
+    assert b'value="ACTIVE" selected' in response.data
+    assert b'value="2026-01-01"' in response.data
+    assert b'value="2026-12-31"' in response.data
+    assert b"Generated: 16 Dec 2026 12:34" in response.data
+    assert b"Official Student Admission Register" in response.data
+    assert b"thead { display: table-header-group" in response.data
+    assert b"@page { size: A4 landscape" in response.data
+    assert b'<col style="width:15%">' in response.data
+    assert b'<th style="width:' not in response.data
+
+
+def test_admission_book_invalid_date_keeps_other_filters_and_clears_date_range(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    captured = {}
+    monkeypatch.setattr(students_routes, "get_db_connection", lambda: DummyConnection())
+
+    class AdmissionBookServiceStub:
+        def __init__(self, _connection):
+            pass
+
+        def get_admission_register_classes(self):
+            return []
+
+        def get_admission_register(self, **filters):
+            captured["filters"] = filters
+            return []
+
+    monkeypatch.setattr(students_routes, "StudentService", AdmissionBookServiceStub)
+    monkeypatch.setattr(students_routes, "render_template", lambda _template, **_context: "rendered")
+
+    response = client.get(
+        "/students/admission-book?q=Ada&class_filter=Grade+1&status=BLOCKED"
+        "&start_date=not-a-date&end_date=2026-12-31"
+    )
+
+    assert response.status_code == 200
+    assert captured["filters"] == {
+        "query": "Ada", "class_filter": "Grade 1", "status_filter": "BLOCKED",
+    }
+    with client.session_transaction() as session:
+        assert session.get("_flashes")[-1] == (
+            "error", "Enter valid admission dates to filter the register."
+        )
+
+
+def test_student_directory_route_keeps_filters_and_page_in_context(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    captured = {}
+    monkeypatch.setattr(students_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(students_routes, "get_current_term_and_year", lambda: (None, 2026))
+
+    class DirectoryServiceStub:
+        def __init__(self, _connection):
+            self.calls = []
+
+        def get_students_list(self, **filters):
+            captured["filters"] = filters
+            return {"students": [], "total": 101, "page": 3, "per_page": 50, "pages": 3}
+
+        def get_classes(self, academic_year=None):
+            self.calls.append(("classes", academic_year))
+            return []
+
+        def get_academic_year_options(self):
+            return [
+                {"year": 2026, "name": "2026", "is_current": 1},
+                {"year": 2025, "name": "2025", "is_current": 0},
+            ]
+
+        def get_transport_routes(self):
+            self.calls.append("routes")
+            return []
+
+    monkeypatch.setattr(students_routes, "StudentService", DirectoryServiceStub)
+    monkeypatch.setattr(students_routes, "render_template", lambda template, **context: captured.update(context) or "rendered")
+
+    response = client.get(
+        "/students?q=Ada&class_filter=Grade+7+A&status=Blocked&route_id=8"
+        "&gender=f&category=transport&academic_year=2025"
+        "&start_date=2026-01-01&end_date=2026-12-31&page=3"
+    )
+
+    assert response.status_code == 200
+    assert captured["filters"] == {
+        "query": "Ada",
+        "class_filter": "Grade 7 A",
+        "status_filter": "Blocked",
+        "gender_filter": "F",
+        "category_filter": "Transport",
+        "route_filter": 8,
+        "start_date": "2026-01-01",
+        "end_date": "2026-12-31",
+        "academic_year_filter": 2025,
+        "year_cur": 2026,
+        "page": 3,
+        "per_page": 50,
+    }
+    assert captured["page"] == 3
+    assert captured["pages"] == 3
+    assert captured["total_students"] == 101
+    assert captured["print_all"] is False
+    assert captured["academic_year_filter"] == 2025
+    assert captured["academic_year_options"][1]["year"] == 2025
+
+
+def test_student_directory_ignores_unsupported_gender_and_category_filters(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    captured = {}
+    monkeypatch.setattr(students_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(students_routes, "get_current_term_and_year", lambda: (None, 2026))
+
+    class DirectoryServiceStub:
+        def __init__(self, _connection):
+            pass
+
+        def get_students_list(self, **filters):
+            captured["filters"] = filters
+            return {"students": [], "total": 0, "page": 1, "per_page": 50, "pages": 1}
+
+        def get_classes(self, academic_year=None):
+            return []
+
+        def get_academic_year_options(self):
+            return [{"year": 2026, "name": "2026", "is_current": 1}]
+
+        def get_transport_routes(self):
+            return []
+
+    monkeypatch.setattr(students_routes, "StudentService", DirectoryServiceStub)
+
+    response = client.get("/students?gender=all&category=unknown&academic_year=not-a-year")
+
+    assert response.status_code == 200
+    assert captured["filters"]["gender_filter"] is None
+    assert captured["filters"]["category_filter"] is None
+    assert captured["filters"]["academic_year_filter"] is None
+
+
+def test_student_directory_print_route_requests_all_filtered_records(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    captured = {}
+    monkeypatch.setattr(students_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(students_routes, "get_current_term_and_year", lambda: (None, 2026))
+
+    class DirectoryServiceStub:
+        def __init__(self, _connection):
+            self.lookups = []
+
+        def get_students_list(self, **filters):
+            captured["filters"] = filters
+            return {"students": [], "total": 1200, "page": None, "per_page": None, "pages": 1}
+
+        def get_classes(self, academic_year=None):
+            self.lookups.append("classes")
+            return []
+
+        def get_academic_year_options(self):
+            return [{"year": 2026, "name": "2026", "is_current": 1}]
+
+        def get_transport_routes(self):
+            self.lookups.append("routes")
+            return []
+
+    monkeypatch.setattr(students_routes, "StudentService", DirectoryServiceStub)
+    monkeypatch.setattr(students_routes, "render_template", lambda template, **context: captured.update(context) or "rendered")
+
+    response = client.get(
+        "/students?q=Ada&class_filter=Grade+7+A&gender=F&category=Transport"
+        "&academic_year=2025&print_all=1&page=99"
+    )
+
+    assert response.status_code == 200
+    assert captured["filters"]["query"] == "Ada"
+    assert captured["filters"]["class_filter"] == "Grade 7 A"
+    assert captured["filters"]["gender_filter"] == "F"
+    assert captured["filters"]["category_filter"] == "Transport"
+    assert captured["filters"]["academic_year_filter"] == 2025
+    assert captured["filters"]["page"] is None
+    assert captured["filters"]["per_page"] is None
+    assert captured["print_all"] is True
+    assert captured["total_students"] == 1200
+    assert captured["classes"] == []
+    assert captured["routes"] == []
+
+
+def test_student_directory_renders_pagination_and_full_filtered_print_link(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(students_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(students_routes, "get_current_term_and_year", lambda: (None, 2026))
+
+    class DirectoryServiceStub:
+        def __init__(self, _connection):
+            pass
+
+        def get_students_list(self, **_filters):
+            return {
+                "students": [{
+                    "AdmNo": "QA-7", "FName": "Ada", "MName": "M", "LName": "Lovelace",
+                    "Gender": "F", "Status": "NO", "class_name": "Grade 7 A",
+                    "route_name": None, "Date_Adm": None,
+                }],
+                "total": 101, "page": 2, "per_page": 50, "pages": 3,
+            }
+
+        def get_classes(self, academic_year=None):
+            return [{"classID": 17, "display_name": "Grade 7 A"}]
+
+        def get_academic_year_options(self):
+            return [
+                {"year": 2026, "name": "2026", "is_current": 1},
+                {"year": 2025, "name": "2025", "is_current": 0},
+            ]
+
+        def get_transport_routes(self):
+            return []
+
+    monkeypatch.setattr(students_routes, "StudentService", DirectoryServiceStub)
+
+    response = client.get(
+        "/students?q=Ada&class_filter=Grade+7+A&status=Active&route_id=8"
+        "&gender=F&category=Boarding&academic_year=2025&page=2"
+    )
+
+    assert response.status_code == 200
+    assert b"Page 2 of 3" in response.data
+    assert b"Print Filtered List" in response.data
+    assert b"Data Quality" in response.data
+    assert b"Search admission number, student, guardian, phone, or class" in response.data
+    assert b"QA-7" in response.data
+    assert b"page=1" in response.data
+    assert b"page=3" in response.data
+    assert b"print_all=1" in response.data
+    assert b'name="gender"' in response.data
+    assert b'name="category"' in response.data
+    assert b'name="academic_year"' in response.data
+    assert b"gender=F" in response.data
+    assert b"category=Boarding" in response.data
+    assert b"academic_year=2025" in response.data
+
+
+def test_parents_register_route_forwards_filters_and_renders_print_register(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    captured = {}
+    monkeypatch.setattr(students_routes, 'get_db_connection', lambda: DummyConnection())
+
+    class ParentsRegisterServiceStub:
+        def __init__(self, _connection):
+            pass
+
+        def get_parents_register(self, **filters):
+            captured['filters'] = filters
+            return [{
+                'pid': 19, 'pName': 'Jane Example', 'phone1': '+254700000000',
+                'nationalID': '12345', 'email': 'jane@example.test',
+                'hometown': 'Town', 'address': 'Town', 'regDate': '2026-01-02',
+                'children': [{
+                    'admno': 'QA-71', 'name': 'Alex Example',
+                    'class_name': 'Grade 1 A', 'status': 'Active',
+                }],
+            }]
+
+    monkeypatch.setattr(students_routes, 'StudentService', ParentsRegisterServiceStub)
+
+    response = client.get(
+        '/students/parents?q=Example&start_date=2026-01-01&end_date=2026-12-31'
+    )
+
+    assert response.status_code == 200
+    assert captured['filters'] == {
+        'query': 'Example', 'start_date': '2026-01-01', 'end_date': '2026-12-31',
+    }
+    assert b'OFFICIAL PARENTS & GUARDIANS REGISTER' in response.data
+    assert b'Filters Applied:' in response.data
+    assert b'01 Jan 2026' in response.data
+    assert b'31 Dec 2026' in response.data
+    assert b'Jane Example' in response.data
+    assert b'Alex Example (#QA-71)' in response.data
+    assert b'href="/student/QA-71"' in response.data
+    assert b'@page' in response.data
+    assert b'size: A4 landscape' in response.data
+
+
+def test_student_data_quality_route_renders_admin_filtered_results(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    captured = {}
+    monkeypatch.setattr(students_routes, 'get_db_connection', lambda: DummyConnection())
+
+    class DataQualityServiceStub:
+        def __init__(self, _connection):
+            pass
+
+        def get_student_data_quality(self, **filters):
+            captured['filters'] = filters
+            return {
+                'students': [{
+                    'AdmNo': 'QA-123', 'FName': 'Ada', 'SName': 'Example', 'Sex': 'F',
+                    'blocked': 'NO', 'guardian_name': 'Guardian Example',
+                    'guardian_phone': None, 'class_name': None,
+                    'issues': [
+                        'Missing guardian record or primary phone',
+                        'Missing or unresolved class placement',
+                        'Potential duplicate birth certificate',
+                    ],
+                    'duplicate_match_count': 1,
+                    'duplicate_admission_numbers': ['QA-124'],
+                }],
+                'total': 1, 'page': 1, 'pages': 1,
+                'issue_filter': filters['issue_filter'] or '', 'query': filters['query'] or '',
+            }
+
+    monkeypatch.setattr(students_routes, 'StudentService', DataQualityServiceStub)
+
+    response = client.get('/students/data-quality?q=Ada&issue=guardian_contact&page=4')
+
+    assert response.status_code == 200
+    assert captured['filters'] == {
+        'query': 'Ada', 'issue_filter': 'guardian_contact', 'page': 4, 'per_page': 50,
+    }
+    assert b'Student Data Quality' in response.data
+    assert b'Guardian Example' in response.data
+    assert b'Missing or unresolved class placement' in response.data
+    assert b'Potential duplicate birth certificate (2 records)' in response.data
+    assert b'href="/student/QA-124"' in response.data
+    assert b'/student/QA-123' in response.data
+    assert b'/student/QA-123/edit' in response.data
+
+
+def test_student_data_quality_route_denies_non_admin_before_database_access(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    with client.session_transaction() as session:
+        session['userNo'] = 11
+        session['school_id'] = school.id
+        session['is_admin'] = False
+
+    def unexpected_database_access():
+        pytest.fail('The data-quality page must reject non-admins before opening a database connection.')
+
+    monkeypatch.setattr(students_routes, 'get_db_connection', unexpected_database_access)
+
+    response = client.get('/students/data-quality')
+
+    assert response.status_code == 302
+
+
+def test_bulk_admission_preview_flags_missing_required_values_and_normalizes_gender(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(students_routes, 'get_db_connection', lambda: DummyConnection())
+
+    class BulkAdmissionPreviewServiceStub:
+        def __init__(self, _connection):
+            pass
+
+        def get_classes(self):
+            return [{'classID': 15, 'display_name': 'Grade 1 A'}]
+
+        def get_transport_routes(self):
+            return []
+
+        def check_admno_exists(self, _admno):
+            return False
+
+        def get_parent_info_and_siblings_by_phone(self, _phone):
+            return [], None
+
+    monkeypatch.setattr(students_routes, 'StudentService', BulkAdmissionPreviewServiceStub)
+    csv_content = (
+        'AdmNo,FirstName,MiddleName,LastName,Gender,Category,Class,GuardianName,GuardianPhone,Route\n'
+        'QA-101,Ada,,Lovelace,Female,Day,Grade 1 A,Grace Lovelace,0700000000,\n'
+        'QA-102,,,,,,Unknown,,,\n'
+        'qa-101,Augusta,,King,Female,Day,Grade 1 A,Grace Lovelace,0700000000,\n'
+    )
+
+    response = client.post(
+        '/admit/bulk',
+        data={'file': (io.BytesIO(csv_content.encode('utf-8')), 'students.csv')},
+        content_type='multipart/form-data',
+    )
+
+    assert response.status_code == 200
+    assert b'One row marked Ready' not in response.data
+    assert b'Correct or remove rows marked "Error" before importing' in response.data
+    assert b'Missing first name' in response.data
+    assert b'Missing surname' in response.data
+    assert b'Select gender' in response.data
+    assert b'Select student category' in response.data
+    assert b'Select a valid class' in response.data
+    assert b'Enter primary guardian phone' in response.data
+    assert b'value="F" selected' in response.data
+    assert b'value="M" selected' not in response.data
+    assert b'value="" disabled selected>Select gender</option>' in response.data
+    assert b'value="" disabled selected>Select category</option>' in response.data
+    assert b'Admission number is duplicated in this upload' in response.data
+    assert b'name="source_row_number[]" value="2"' in response.data
+    assert b'name="source_row_number[]" value="4"' in response.data
+
+
+def test_bulk_admission_final_summary_includes_bounded_row_failure_details(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(students_routes, 'get_db_connection', lambda: DummyConnection())
+
+    class BulkAdmissionFinalizeServiceStub:
+        def __init__(self, _connection):
+            self.bulk_import_row_errors = []
+
+        def bulk_import_students(self, data, user_id=None):
+            assert data['admno[]'] == ['QA-101', 'QA-102']
+            assert data['source_row_number[]'] == ['2', '4']
+            self.bulk_import_row_errors = [
+                {'row': 2, 'admno': 'QA-102', 'reason': 'Admission number already exists'},
+            ]
+            return 1, 1
+
+    monkeypatch.setattr(students_routes, 'StudentService', BulkAdmissionFinalizeServiceStub)
+    response = client.post('/admit/bulk/process', data={
+        'admno[]': ['QA-101', 'QA-102'],
+        'fname[]': ['Ada', 'Grace'],
+        'source_row_number[]': ['2', '4'],
+    })
+
+    assert response.status_code == 302
+    assert response.headers['Location'].endswith('/students')
+    with client.session_transaction() as session_state:
+        flashes = session_state['_flashes']
+
+    assert ('warning', 'Success: 1 students admitted. 1 skipped/failed.') in flashes
+    assert ('warning', 'Import row details: Row 2 (QA-102): Admission number already exists') in flashes
 
 
 def test_manual_admission_allows_blank_number_and_uses_service_generated_id(client, db_session, monkeypatch):
@@ -2452,6 +2961,44 @@ def test_manage_academic_years_route_lists_years_for_school(client, db_session, 
     assert ClassServiceStub.last_instance.calls == [("get_all_academic_years",)]
 
 
+def test_get_classes_by_year_route_returns_current_roster_count(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(classes_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(classes_routes, "ClassManagementService", ClassServiceStub)
+
+    response = client.get("/admin/get-classes-by-year?year_id=2026")
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "success": True,
+        "classes": [{
+            "classID": 14, "display_name": "Grade 7 A",
+            "class_group_code": "Grade 7-9", "stream_code": "A",
+            "current_student_count": 28,
+        }],
+    }
+    assert ClassServiceStub.last_instance.calls == [("get_classes_by_year", 2026)]
+
+
+@pytest.mark.parametrize("year_id", ["bad", "1.5"])
+def test_get_classes_by_year_route_rejects_non_integer_year_id(client, db_session, monkeypatch, year_id):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    ClassServiceStub.last_instance = None
+    monkeypatch.setattr(classes_routes, "get_db_connection", lambda: DummyConnection())
+    monkeypatch.setattr(classes_routes, "ClassManagementService", ClassServiceStub)
+
+    response = client.get(f"/admin/get-classes-by-year?year_id={year_id}")
+
+    assert response.status_code == 400
+    assert response.get_json() == {
+        "success": False,
+        "error": "year_id is required and must be a valid integer.",
+    }
+    assert ClassServiceStub.last_instance is None
+
+
 def test_manage_academic_years_route_creates_year_from_admin_form(client, db_session, monkeypatch):
     school = _create_school(db_session)
     _login_admin(client, school.id)
@@ -3585,7 +4132,7 @@ def test_class_add_students_route_uses_service_layer(client, db_session, monkeyp
     assert response.status_code == 200
     assert response.json == {"success": True, "message": "Successfully added 2 students"}
     assert ClassServiceStub.last_instance.calls == [
-        ("allocate_students_to_class", 14, [1001, 1002], None),
+        ("allocate_students_to_class", 14, [1001, 1002], None, 10),
     ]
 
 
@@ -3619,7 +4166,7 @@ def test_class_add_students_route_maps_service_validation_to_400(client, db_sess
     assert response.status_code == 400
     assert response.json == {"success": False, "message": "One or more students do not belong to the active school."}
     assert ClassServiceStub.last_instance.calls == [
-        ("allocate_students_to_class", 14, [1001, 9999], None),
+        ("allocate_students_to_class", 14, [1001, 9999], None, 10),
     ]
 
     ClassServiceStub.allocate_students_error = None
@@ -3815,6 +4362,72 @@ def test_inventory_manage_uniform_items_route_uses_service_reference_methods(cli
     ]
 
 
+def test_profile_uniform_action_opens_selected_student_issuance_form(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setattr(inventory_routes, "get_db_connection", lambda: DummyConnection())
+
+    class SelectedStudentInventoryServiceStub:
+        last_instance = None
+
+        def __init__(self, _connection):
+            self.calls = []
+            SelectedStudentInventoryServiceStub.last_instance = self
+
+        def get_student_by_admno(self, admno):
+            self.calls.append(("get_student_by_admno", admno))
+            return {
+                "AdmNo": admno, "FName": "Ada", "MName": "M", "SName": "Lovelace",
+                "class_group": "Grade 1-3", "display_name": "Grade 1 A",
+            }
+
+        def get_uniform_issuance_items(self, class_group):
+            self.calls.append(("get_uniform_issuance_items", class_group))
+            return [
+                {"item_name": "Blazer", "price": Decimal("1200.00"), "item_id": 11, "current_stock": 8},
+                {"item_name": "Tie", "price": Decimal("300.00"), "item_id": None, "current_stock": 0},
+                {"item_name": "Girls Dress", "price": Decimal("1200.00"), "item_id": 12, "current_stock": 0},
+            ]
+
+        def get_current_term(self):
+            self.calls.append(("get_current_term",))
+            return {"year": 2026, "term_number": 3}
+
+    monkeypatch.setattr(inventory_routes, "InventoryService", SelectedStudentInventoryServiceStub)
+
+    response = client.get("/issue_uniform?admno=QA-123")
+
+    assert response.status_code == 200
+    assert b"Issuing Uniform for Ada M Lovelace (Grade 1 A)" in response.data
+    assert b'name="admno" value="QA-123"' in response.data
+    assert b'name="year" value="2026"' in response.data
+    assert b'name="term" value="3"' in response.data
+    assert b"Blazer" in response.data
+    assert b">8</td>" in response.data
+    assert b'name="quantity_Blazer"' in response.data
+    assert b'data-item-name="Blazer"' in response.data
+    assert b'max="8" step="1"' in response.data
+    assert b'name="quantity_Tie"' in response.data
+    tie_input = response.data.split(b'name="quantity_Tie"', 1)[1].split(b'>', 1)[0]
+    assert b'max="0"' in tie_input
+    assert b'step="1"' in tie_input
+    assert b'disabled' in tie_input
+    assert b'title="No inventory record exists for this item in the active school. Record stock before issuing it"' in tie_input
+    assert b'Inventory setup required' in response.data
+    zero_stock_input = response.data.split(b'name="quantity_Girls Dress"', 1)[1].split(b'>', 1)[0]
+    assert b'max="0"' in zero_stock_input
+    assert b'disabled' in zero_stock_input
+    assert b'title="No stock is available for this item"' in zero_stock_input
+    assert b'item_name: input.dataset.itemName' in response.data
+    assert b'price: input.dataset.price' in response.data
+    assert b'total: totalCell.textContent.trim()' in response.data
+    assert SelectedStudentInventoryServiceStub.last_instance.calls == [
+        ("get_student_by_admno", "QA-123"),
+        ("get_uniform_issuance_items", "Grade 1-3"),
+        ("get_current_term",),
+    ]
+
+
 def test_inventory_submit_issuance_route_rejects_malformed_payload(client, db_session, monkeypatch):
     school = _create_school(db_session)
     _login_admin(client, school.id)
@@ -3828,6 +4441,44 @@ def test_inventory_submit_issuance_route_rejects_malformed_payload(client, db_se
 
     assert response.status_code == 400
     assert response.json == {"success": False, "message": "Student admission number is required."}
+
+
+def test_uniform_issuance_page_submits_csrf_token_and_endpoint_rejects_missing_token(
+    app, client, db_session, monkeypatch,
+):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", True)
+    monkeypatch.setattr(inventory_routes, "get_db_connection", lambda: DummyConnection())
+
+    class IssuancePageServiceStub:
+        def __init__(self, _connection):
+            pass
+
+        def get_current_term(self):
+            return {"year": 2026, "term_number": 1}
+
+    monkeypatch.setattr(inventory_routes, "InventoryService", IssuancePageServiceStub)
+
+    form_response = client.get("/issue_uniform")
+    assert form_response.status_code == 200
+    assert b'name="csrf_token" value="' in form_response.data
+    assert b"'X-CSRFToken': formData.get('csrf_token')" in form_response.data
+
+    payload = {"admno": "", "items": []}
+    rejected = client.post("/submit_issuance", json=payload)
+    assert rejected.status_code == 400
+    assert rejected.json is None
+    assert b"The CSRF token is missing" in rejected.data
+
+    token = form_response.data.split(b'name="csrf_token" value="', 1)[1].split(b'"', 1)[0].decode()
+    accepted = client.post(
+        "/submit_issuance",
+        json=payload,
+        headers={"X-CSRFToken": token},
+    )
+    assert accepted.status_code == 400
+    assert accepted.json == {"success": False, "message": "Student admission number is required."}
 
 
 def test_inventory_submit_issuance_route_maps_service_validation_to_400(client, db_session, monkeypatch):
@@ -5126,3 +5777,300 @@ def test_procurement_dashboard_route_rejects_invalid_supplier_filter(client, db_
     ]
     with client.session_transaction() as session:
         assert session.get("_flashes")[-1] == ("error", "supplier_id must be a valid integer.")
+
+
+def test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+    captured = {}
+    actual_render_template = students_routes.render_template
+    monkeypatch.setattr(students_routes, "get_db_connection", lambda: DummyConnection())
+
+    class ProfileStudentService:
+        def __init__(self, _connection):
+            self.school_id = school.id
+
+        def get_student_by_admno(self, admno):
+            return {
+                "AdmNo": admno, "FName": "Ada", "MName": "", "SName": "Lovelace",
+                "LName": "Lovelace", "Sex": "F", "route_id": None, "blocked": "NO",
+                "Date_Adm": "2026-01-03", "DoB": None, "category": "Day", "thisYear": 2026,
+                "class_name": None, "class_group": None, "stream": None,
+                "transport_info": None, "parent_name": None, "parent_phone": None,
+                "parent_id": None, "parent_email": None, "pName": None, "phone1": None,
+                "nationalID": None, "email": None, "hometown": None, "home_address": None,
+                "full_name": "Ada Lovelace",
+            }
+
+        def get_student_class_info(self, _admno):
+            return {"classID": 17, "class_name": "Grade 7 A", "class_group": "Grade 7-9", "stream": "A"}
+
+        def get_student_academic_history(self, _admno):
+            return [{
+                "thisYear": 2026, "AllcDate": "2026-02-01", "class_name": "Grade 7 A",
+                "class_group": "Grade 7-9",
+            }]
+
+        def get_uniform_history(self, _admno):
+            captured.setdefault("uniform_history_calls", []).append(_admno)
+            return [{"receipt_no": "UNI-QA-1", "issued_on": "2026-03-01", "total": 1200}]
+
+        def get_enrolled_subjects(self, _admno):
+            return [{"subject_name": "Mathematics", "subject_code": "MAT", "enrollment_date": "2026-03-10"}]
+
+        def get_fee_summary(self, _admno):
+            captured.setdefault("fee_summary_calls", []).append(_admno)
+            return {"total_billed": 0, "total_paid": 0, "current_balance": 0}
+
+        def get_payment_history(self, _admno):
+            captured.setdefault("payment_history_calls", []).append(_admno)
+            return [{
+                "rcptno": "RCP-QA-1", "date_of_payment": "2026-02-15", "amount_paid": 500,
+                "payment_mode": "CASH", "status": "COMPLETED", "fncYear": 2026,
+            }]
+
+        def get_exam_summaries(self, _admno):
+            return [
+                {
+                    'exam_id': 8, 'exam_name': 'Term 1', 'term': 1,
+                    'academic_year': 2026, 'mean_mark': 80,
+                },
+                {
+                    'exam_id': 9, 'exam_name': 'Term 2', 'term': 2,
+                    'academic_year': 2026, 'mean_mark': 50,
+                },
+            ]
+
+        def get_student_status_history(self, admno, limit=10):
+            captured.setdefault('status_history_calls', []).append((admno, limit))
+            return [{
+                'previous_status': 'ACTIVE', 'new_status': 'BLOCKED',
+                'reason': 'Status reviewed by school administrator.',
+                'changed_by': 10, 'effective_at': '2026-04-01 09:30:00',
+            }]
+
+    class ProfileFeesService:
+        def __init__(self, _connection, school_id=None):
+            assert school_id == school.id
+
+        def get_student_statement_summary(self, _admno):
+            captured.setdefault("statement_summary_calls", []).append(_admno)
+            return []
+
+    class ProfileExamService:
+        def __init__(self, _connection, school_id):
+            assert school_id == school.id
+
+        def get_class_grading_scale_id(self, _class_id):
+            return None
+
+        def get_grade_for_mark(self, _mark, _scale_id):
+            return {'grade': 'A'}
+
+    class ProfileExamAccessService:
+        def __init__(self, _connection, school_id, user_id):
+            captured['report_access_scope'] = (school_id, user_id)
+
+        def get_student_report_exam_ids(self, student_id, exam_ids):
+            captured['report_access_lookup'] = (student_id, exam_ids)
+            return {8}
+
+    class ProfileAttendanceService:
+        def __init__(self, _connection, school_id=None):
+            captured["attendance_school_id"] = school_id
+
+        def get_student_attendance(self, student_id, start_date=None, end_date=None, limit=30):
+            captured["attendance_query"] = (student_id, start_date, end_date, limit)
+            return {
+                "counts": {"present": 4, "absent": 1, "late": 0, "excused": 0},
+                "total_records": 5,
+                "records": [{
+                    "attendance_date": "2026-04-12", "class_name": "Grade 7 A",
+                    "status": "absent", "remarks": "",
+                }],
+            }
+
+    monkeypatch.setattr(students_routes, "StudentService", ProfileStudentService)
+    monkeypatch.setattr(students_routes, "FeesService", ProfileFeesService)
+    monkeypatch.setattr(students_routes, "ExamManagementService", ProfileExamService)
+    monkeypatch.setattr(students_routes, "ExamAccessService", ProfileExamAccessService)
+    monkeypatch.setattr(students_routes, "AttendanceService", ProfileAttendanceService)
+
+    def capture_rendered_profile(template, **context):
+        captured.update({"template": template, "context": context})
+        return actual_render_template(template, **context)
+
+    monkeypatch.setattr(students_routes, "render_template", capture_rendered_profile)
+
+    response = client.get(
+        "/student/QA-123?profile_tab=attendance&attendance_start_date=2026-04-01"
+        "&attendance_end_date=2026-04-30"
+    )
+
+    assert response.status_code == 200
+    assert captured["attendance_school_id"] == school.id
+    assert captured["attendance_query"] == ("QA-123", "2026-04-01", "2026-04-30", 30)
+    assert captured["template"] == "student_profile.html"
+    assert captured["context"]["active_profile_tab"] == "attendance"
+    assert captured["context"]["can_manage_student_status"] is True
+    assert captured["context"]["status_history"][0]["changed_by"] == 10
+    assert captured["status_history_calls"] == [("QA-123", 10)]
+    assert captured["context"]["attendance_data"]["total_records"] == 5
+    assert [event["source"] for event in captured["context"]["activity_timeline"][:2]] == [
+        "Attendance", "Student Status",
+    ]
+    assert b'data-active-profile-tab="attendance"' in response.data
+    assert b'data-profile-tab="activity"' in response.data
+    assert b"url.searchParams.set('profile_tab', tabId)" in response.data
+    assert b"window.history.replaceState" in response.data
+    assert b"window.addEventListener('popstate'" in response.data
+    assert b'id="tab-activity"' in response.data
+    assert b"Student Activity Timeline" in response.data
+    assert b"Attendance marked: Absent" in response.data
+    assert "Status changed: Active" in response.get_data(as_text=True)
+    assert b"Subject enrolled: Mathematics" in response.data
+    assert b'id="tab-attendance"' in response.data
+    assert b'href="/student/QA-123/statement"' in response.data
+    assert b'href="/student/QA-123/edit"' in response.data
+    assert b'href="/issue_uniform?admno=QA-123"' in response.data
+    assert b'href="/admin/exams/8/student/QA-123/report"' in response.data
+    assert b'href="/admin/exams/9/student/QA-123/report"' in response.data
+    assert b"View report card" in response.data
+    assert b"Recorded Attendance" in response.data
+    assert b"Counts include saved entries only" in response.data
+    assert b'name="reason"' in response.data
+    assert b"Student Status History" in response.data
+    assert b"Status reviewed by school administrator." in response.data
+
+    with client.session_transaction() as session:
+        session["is_admin"] = False
+        session["is_super_admin"] = False
+    monkeypatch.setattr(
+        tenancy,
+        "get_user_allowed_modules",
+        lambda _user_id, _school_id: {"students"},
+    )
+    captured.pop("attendance_school_id")
+
+    non_admin_response = client.get("/student/QA-123?profile_tab=attendance")
+
+    assert non_admin_response.status_code == 200
+    assert "attendance_school_id" not in captured
+    assert captured["report_access_scope"] == (school.id, 10)
+    assert captured["report_access_lookup"] == ("QA-123", [8, 9])
+    assert captured["context"]["can_view_attendance"] is False
+    assert captured["context"]["can_manage_student_status"] is False
+    assert captured["context"]["can_view_fees"] is False
+    assert captured["context"]["can_view_uniforms"] is False
+    assert captured["fee_summary_calls"] == ["QA-123"]
+    assert captured["payment_history_calls"] == ["QA-123"]
+    assert captured["statement_summary_calls"] == ["QA-123"]
+    assert captured["uniform_history_calls"] == ["QA-123"]
+    assert len(captured["status_history_calls"]) == 1
+    assert all(
+        event["source"] not in {"Attendance", "Student Status"}
+        for event in captured["context"]["activity_timeline"]
+    )
+    assert captured["context"]["active_profile_tab"] == "overview"
+    assert b'data-profile-tab="attendance"' not in non_admin_response.data
+    assert b'data-profile-tab="fees"' not in non_admin_response.data
+    assert b'data-profile-tab="uniform"' not in non_admin_response.data
+    assert b'id="tab-attendance"' not in non_admin_response.data
+    assert b'id="tab-fees"' not in non_admin_response.data
+    assert b'id="tab-uniform"' not in non_admin_response.data
+    assert b'href="/student/QA-123/edit"' not in non_admin_response.data
+    assert b'Edit Profile' not in non_admin_response.data
+    assert b"Attendance marked: Absent" not in non_admin_response.data
+    assert "Status changed: Active" in response.get_data(as_text=True)
+    assert b"Fee payment recorded" not in non_admin_response.data
+    assert b"FINANCIAL SUMMARY STATEMENT" not in non_admin_response.data
+    assert b'href="/student/QA-123/statement"' not in non_admin_response.data
+    assert b'href="/issue_uniform?admno=QA-123"' not in non_admin_response.data
+    assert b'href="/admin/exams/8/student/QA-123/report"' in non_admin_response.data
+    assert b'href="/admin/exams/9/student/QA-123/report"' not in non_admin_response.data
+    assert b'name="reason"' not in non_admin_response.data
+    assert b"Student Status History" not in non_admin_response.data
+
+    restricted_statement_response = client.get("/student/QA-123/statement")
+    assert restricted_statement_response.status_code == 302
+    assert restricted_statement_response.location.endswith("/student/QA-123")
+
+    monkeypatch.setattr(
+        tenancy,
+        "get_user_allowed_modules",
+        lambda _user_id, _school_id: {"students", "fees"},
+    )
+    fees_only_response = client.get("/student/QA-123?profile_tab=fees")
+
+    assert fees_only_response.status_code == 200
+    assert b'data-active-profile-tab="fees"' in fees_only_response.data
+    assert b'data-profile-tab="fees"' in fees_only_response.data
+    assert b'id="tab-fees"' in fees_only_response.data
+    assert b'data-profile-tab="uniform"' not in fees_only_response.data
+    assert b'id="tab-uniform"' not in fees_only_response.data
+    assert b'href="/student/QA-123/statement"' in fees_only_response.data
+    assert b'href="/issue_uniform?admno=QA-123"' not in fees_only_response.data
+    assert captured["fee_summary_calls"] == ["QA-123", "QA-123"]
+    assert captured["payment_history_calls"] == ["QA-123", "QA-123"]
+    assert captured["statement_summary_calls"] == ["QA-123", "QA-123"]
+    assert captured["uniform_history_calls"] == ["QA-123"]
+
+    fees_statement_response = client.get("/student/QA-123/statement")
+    assert fees_statement_response.status_code == 302
+    assert fees_statement_response.location.endswith("/admin/fees/student/QA-123/statement")
+
+    monkeypatch.setattr(
+        tenancy,
+        "get_user_allowed_modules",
+        lambda _user_id, _school_id: {"students", "inventory_uniform"},
+    )
+    uniforms_only_response = client.get("/student/QA-123?profile_tab=uniform")
+
+    assert uniforms_only_response.status_code == 200
+    assert b'data-active-profile-tab="uniform"' in uniforms_only_response.data
+    assert b'data-profile-tab="uniform"' in uniforms_only_response.data
+    assert b'id="tab-uniform"' in uniforms_only_response.data
+    assert b'href="/issue_uniform?admno=QA-123"' in uniforms_only_response.data
+    assert b'data-profile-tab="fees"' not in uniforms_only_response.data
+    assert b'id="tab-fees"' not in uniforms_only_response.data
+    assert b'href="/student/QA-123/statement"' not in uniforms_only_response.data
+    assert b"FINANCIAL SUMMARY STATEMENT" not in uniforms_only_response.data
+    assert captured["fee_summary_calls"] == ["QA-123", "QA-123"]
+    assert captured["payment_history_calls"] == ["QA-123", "QA-123"]
+    assert captured["statement_summary_calls"] == ["QA-123", "QA-123"]
+    assert captured["uniform_history_calls"] == ["QA-123", "QA-123"]
+
+    uniform_statement_response = client.get("/student/QA-123/statement")
+    assert uniform_statement_response.status_code == 302
+    assert uniform_statement_response.location.endswith("/student/QA-123")
+
+
+def test_student_status_route_requires_reason_before_database_access(client, db_session, monkeypatch):
+    school = _create_school(db_session)
+    _login_admin(client, school.id)
+
+    def unexpected_database_access():
+        pytest.fail('A blank status-change reason must be rejected before database access.')
+
+    monkeypatch.setattr(students_routes, 'get_db_connection', unexpected_database_access)
+    response = client.post('/student/QA-123/toggle_status', data={'reason': '   '})
+
+    assert response.status_code == 302
+    assert response.location.endswith('/student/QA-123')
+    with client.session_transaction() as session:
+        assert session.get('_flashes')[-1] == (
+            'error', 'Enter a reason before changing the student status.'
+        )
+
+
+def test_student_profile_attendance_date_range_validation():
+    assert students_routes._parse_optional_attendance_period("", "") == (None, None, None)
+    assert students_routes._parse_optional_attendance_period("2026-04-01", "") == (
+        None, None, "Choose both a start date and an end date."
+    )
+    assert students_routes._parse_optional_attendance_period("not-a-date", "2026-04-30")[2] == (
+        "Enter valid attendance dates in YYYY-MM-DD format."
+    )
+    assert students_routes._parse_optional_attendance_period("2026-05-01", "2026-04-30")[2] == (
+        "The attendance start date must be on or before the end date."
+    )

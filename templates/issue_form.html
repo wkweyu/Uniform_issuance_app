@@ -7,6 +7,7 @@
   </h2>
 
   <form id="issuanceForm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="admno" value="{{ admno }}">
     <input type="hidden" name="student_name" value="{{ student_name }}">
     <input type="hidden" name="class_name" value="{{ class_name }}">
@@ -27,14 +28,25 @@
         <tbody>
           {% for item in items %}
           <tr class="border-b hover:bg-gray-50">
-            <td class="p-2 text-gray-700">{{ item.item_name }}</td>
+            <td class="p-2 text-gray-700">
+              {{ item.item_name }}
+              {% if not item.inventory_configured %}
+              <div class="text-xs text-amber-700 mt-1" title="This uniform is priced for the student's class but has no inventory record in the active school.">
+                Inventory setup required
+              </div>
+              {% endif %}
+            </td>
             <td class="text-right p-2 text-gray-700">{{ "%.2f"|format(item.price) }}</td>
             <td class="text-right p-2">{{ item.stock }}</td>
             <td class="text-right p-2">
               <input type="number"
                 name="quantity_{{ item.item_name }}"
-                data-price="{{ item.price }}"
-                value="0" min="0"
+                data-item-name="{{ item.item_name }}"
+                data-price="{{ '%.2f'|format(item.price) }}"
+                data-stock="{{ item.stock|int }}"
+                value="0" min="0" max="{{ item.stock|int }}" step="1"
+                {% if not item.inventory_configured %}disabled title="No inventory record exists for this item in the active school. Record stock before issuing it"
+                {% elif item.stock|int <= 0 %}disabled title="No stock is available for this item"{% endif %}
                 class="w-20 px-2 py-1 border border-gray-300 rounded quantity-input text-right focus:ring-2 focus:ring-blue-300">
             </td>
             <td class="text-right p-2 total-cell text-gray-700">0.00</td>
@@ -99,10 +111,24 @@ document.querySelectorAll(".quantity-input").forEach(function (input) {
 function validateAndSubmit() {
   const form = document.getElementById('issuanceForm');
   let hasItems = false;
+  let validationMessage = '';
 
   document.querySelectorAll(".quantity-input").forEach(input => {
-    if (parseInt(input.value) > 0) hasItems = true;
+    const quantity = Number(input.value || 0);
+    const availableStock = Number(input.dataset.stock || 0);
+    if (!Number.isFinite(quantity) || !Number.isInteger(quantity) || quantity < 0) {
+      validationMessage = 'Enter a whole-number quantity of zero or more.';
+    } else if (quantity > availableStock) {
+      validationMessage = `Only ${availableStock} unit(s) of ${input.dataset.itemName} are available.`;
+    } else if (quantity > 0) {
+      hasItems = true;
+    }
   });
+
+  if (validationMessage) {
+    alert(validationMessage);
+    return;
+  }
 
   if (!hasItems) {
     alert('Please select at least one item to issue');
@@ -124,12 +150,14 @@ function submitIssuance() {
 
   const items = [];
   document.querySelectorAll(".quantity-input").forEach(input => {
-    const quantity = parseInt(input.value);
+    const quantity = Number(input.value || 0);
     if (quantity > 0) {
+      const totalCell = input.closest('tr').querySelector('.total-cell');
       items.push({
-        item_name: input.name.replace('quantity_', ''),
-        price: parseFloat(input.dataset.price),
-        quantity: quantity
+        item_name: input.dataset.itemName,
+        price: input.dataset.price,
+        quantity: quantity,
+        total: totalCell.textContent.trim()
       });
     }
   });
@@ -145,7 +173,10 @@ function submitIssuance() {
 
   fetch("{{ url_for('submit_issuance') }}", {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': formData.get('csrf_token')
+    },
     body: JSON.stringify(payload)
   })
     .then(response => {

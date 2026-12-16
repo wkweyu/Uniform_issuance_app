@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Tuple
 from decimal import Decimal, InvalidOperation
 from core.audit import audit_log
 from core.tenancy import require_current_school_id
+from core.student_class_history import record_student_class_movement
 from blueprints.finance.services import FinanceService
 
 logging.basicConfig(level=logging.INFO)
@@ -1116,6 +1117,96 @@ class FeesService:
         result = self.cursor.fetchone()
         return Decimal(str(result['balance_after'])) if result else Decimal("0.00")
 
+    def post_uniform_issuance_charge(
+        self, admno: int, year_id: int, term_id: int, academic_year: int,
+        term_number: int, amount: Decimal, receipt_no: str, user_id: int,
+        manage_transaction: bool = True,
+    ) -> int:
+        """Post a uniform issue to the legacy debit and modern fee ledgers.
+
+        Inventory issuance calls this with ``manage_transaction=False`` so the
+        student charge, receipt rows, and stock movements commit or roll back
+        together. A configured Uniform votehead is attached when available so
+        the existing fee revenue/account mapping can classify the charge.
+        """
+        try:
+            admno = str(admno).strip()
+            receipt_no = (receipt_no or '').strip()
+            academic_year = self._required_int(academic_year, 'academic_year')
+            term_number = self._required_int(term_number, 'term_number')
+            amount = Decimal(str(amount)).quantize(Decimal('0.01'))
+            if not admno:
+                raise FeesError('Student admission number is required.')
+            if not receipt_no:
+                raise FeesError('Uniform receipt reference is required.')
+            if amount <= 0:
+                raise FeesError('Uniform issuance amount must be greater than zero.')
+
+            self._assert_student_belongs_to_school(admno)
+            self._assert_academic_year_belongs_to_school(year_id)
+            self._assert_term_belongs_to_school(term_id, year_id)
+            if manage_transaction:
+                self.connection.begin()
+
+            # Serialize same-student ledger writes before reading the balance.
+            self.cursor.execute(
+                'SELECT AdmNo FROM studentinfo WHERE AdmNo = %s AND school_id = %s FOR UPDATE',
+                (admno, self.school_id),
+            )
+            if not self.cursor.fetchone():
+                raise FeesError('Student not found for the active school.')
+
+            self.cursor.execute("""
+                SELECT id FROM fee_voteheads
+                WHERE LOWER(name) = 'uniform' AND is_active = TRUE AND school_id = %s
+                ORDER BY id LIMIT 1
+            """, (self.school_id,))
+            votehead = self.cursor.fetchone()
+            votehead_id = votehead['id'] if votehead else None
+
+            # Keep the existing legacy uniform debit in step with the modern
+            # fee ledger. Both writes remain inside the caller's transaction.
+            self.cursor.execute("""
+                SELECT amount FROM fodebit
+                WHERE AdmNo = %s AND yr = %s AND term = %s AND r_for = 'Uniform'
+                  AND acc = 1 AND school_id = %s
+                FOR UPDATE
+            """, (admno, academic_year, term_number, self.school_id))
+            legacy_debit = self.cursor.fetchone()
+            if legacy_debit:
+                updated_amount = Decimal(str(legacy_debit['amount'])) + amount
+                self.cursor.execute("""
+                    UPDATE fodebit SET amount = %s, _date = NOW()
+                    WHERE AdmNo = %s AND yr = %s AND term = %s AND r_for = 'Uniform'
+                      AND acc = 1 AND school_id = %s
+                """, (updated_amount, admno, academic_year, term_number, self.school_id))
+            else:
+                self.cursor.execute("""
+                    INSERT INTO fodebit
+                        (AdmNo, yr, term, r_for, amount, state, _date, acc, cmode, ccode, school_id)
+                    VALUES (%s, %s, %s, 'Uniform', %s, 0, NOW(), 1, 'UniformApp', '0', %s)
+                """, (admno, academic_year, term_number, amount, self.school_id))
+
+            balance_before = self.get_student_balance(admno)
+            self.cursor.execute("""
+                INSERT INTO fee_ledger
+                    (admno, academic_year_id, term_id, type, votehead_id, amount, balance_after,
+                     description, reference_no, transaction_date, created_by, school_id)
+                VALUES (%s, %s, %s, 'CHARGE', %s, %s, %s, %s, %s, CURDATE(), %s, %s)
+            """, (
+                admno, year_id, term_id, votehead_id, amount, balance_before + amount,
+                f'Uniform Issuance: {receipt_no}', receipt_no, user_id, self.school_id,
+            ))
+            ledger_id = self.cursor.lastrowid
+            self._recalculate_student_ledger_balances(admno)
+            if manage_transaction:
+                self.connection.commit()
+            return ledger_id
+        except Exception:
+            if manage_transaction:
+                self.connection.rollback()
+            raise
+
     def create_account_adjustment(
         self, admno: int, adjustment_type: str, votehead_id: int, amount: Decimal,
         year_id: int, term_id: int, effective_date: str, reason: str,
@@ -1377,7 +1468,8 @@ class FeesService:
         target_group_id = new_student_group_id if new_student_group_id is not None else previous_group_id
 
         self.cursor.execute("""
-            SELECT allocation.id AS allocation_id, c.classID, c.class_group_code, c.stream_code
+            SELECT allocation.id AS allocation_id, allocation.academic_year_id,
+                   c.classID, c.class_group_code, c.stream_code
             FROM class_allocation allocation
             JOIN classes c ON allocation.class_id = c.classID AND allocation.school_id = c.school_id
             WHERE allocation.student_id = %s AND allocation.is_current = TRUE AND allocation.school_id = %s
@@ -1457,14 +1549,33 @@ class FeesService:
                 WHERE AdmNo = %s AND school_id = %s
             """, (category, target_group_id, target_class_info.get('stream_code'), admno, self.school_id))
             if target_class_info['classID'] != class_info['classID']:
+                record_student_class_movement(
+                    self.cursor,
+                    school_id=self.school_id,
+                    student_id=admno,
+                    academic_year_id=class_info.get('academic_year_id') or year_id,
+                    from_class_id=class_info['classID'],
+                    to_class_id=target_class_info['classID'],
+                    movement_source='fee_invoice_replacement',
+                    changed_by=user_id,
+                    reason=reason,
+                )
                 self.cursor.execute("""
                     UPDATE class_allocation SET class_id = %s
                     WHERE id = %s AND school_id = %s
                 """, (target_class_info['classID'], class_info['allocation_id'], self.school_id))
+                self.cursor.execute(
+                    "SELECT year FROM academic_years WHERE id = %s AND school_id = %s",
+                    (year_id, self.school_id),
+                )
+                academic_year = self.cursor.fetchone()
+                if not academic_year or not academic_year.get('year'):
+                    raise FeesError('Academic year not found for the active school.')
+                legacy_year = academic_year['year']
                 self.cursor.execute("""
                     SELECT allocationID FROM classallocation
                     WHERE AdmNo = %s AND thisYear = %s AND school_id = %s FOR UPDATE
-                """, (admno, year_id, self.school_id))
+                """, (admno, legacy_year, self.school_id))
                 legacy_allocation = self.cursor.fetchone()
                 if legacy_allocation:
                     self.cursor.execute("""
@@ -1475,7 +1586,7 @@ class FeesService:
                     self.cursor.execute("""
                         INSERT INTO classallocation (AdmNo, classID, thisYear, AllcDate, school_id)
                         VALUES (%s, %s, %s, NOW(), %s)
-                    """, (admno, target_class_info['classID'], year_id, self.school_id))
+                    """, (admno, target_class_info['classID'], legacy_year, self.school_id))
             self.cursor.execute("""
                 INSERT INTO fee_invoice_replacements
                     (school_id, admno, academic_year_id, term_id, original_invoice_reference,

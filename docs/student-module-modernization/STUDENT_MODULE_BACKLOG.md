@@ -1,37 +1,18 @@
-# Student Module Future Backlog
+# Student Module Follow-up Register
 
-Items below are discovery candidates only. They are out of scope until separately prioritized and approved.
+This is a concise list of evidence-backed work not completed in the current implementation slice. It is not a feature wishlist. Reassess against current source before picking up an item.
 
-## Student lifecycle
+| Priority | Follow-up | Evidence / dependency | Gate before implementation |
+|---|---|---|---|
+| High | Verify live uniform issuance billing and exactly-once account treatment | The worktree's `/issue_uniform` page reads the class-group catalog and same-school stock together; its form submits the catalog item name directly. `InventoryService.process_issuance` writes stock movement and receipt, then calls `FeesService.post_uniform_issuance_charge` in the same transaction to update legacy `fodebit` and `fee_ledger`, attaching an active Uniform votehead when configured. Stubbed service tests verify these writes and rollback, but no production posting or account reconciliation has been performed. The operator screenshot's generic rejection does not match the current validator. | Compare the Render revision with the worktree and, in a safe production-compatible database, verify the submitted item name and same-school catalog/stock rows. Perform one authorized test issuance and reconcile inventory, receipt, legacy debit, fee ledger and applicable finance-account/trigger effects. Do not add a second debit path. Also verify receipt-reference expectations before changing the minute-based format. |
+| Medium | Attendance profile parity and access review | The profile reads school-scoped saved attendance counts and the 30 most recent rows through `AttendanceService`; the panel/query use the same `is_admin` gate as the existing admin-only Attendance report. Automated tests cover tenant/date scoping, admin gating and profile rendering. | In a safe authenticated environment, compare each status total with the Attendance report for the same student and date range; confirm the gate with safe admin and non-admin accounts. |
+| High | Student document workflow | No Student-specific document repository/upload/download route was found in the code scan. | Confirm whether a shared storage service exists, permitted categories, retention, access rules, file validation and audit requirements. No public file URLs. |
+| Medium | Student search semantics and performance measurement | Directory and Admission Book now search admission number, student name, guardian name/phone and effective current class; the Parents Register has guardian-specific national ID and linked-student search. No production latency baseline is available. | Verify keyword/filter behavior against safe representative records across all three pages; measure directory filtered count/query latency and full-print behavior in a safe environment. |
+| Medium | Lifecycle transition history and exit workflows | Current model is active/blocked only; transfer, withdrawal, graduation and clearance paths were not found. | Agree business statuses, effective-date/reason/approval requirements and academic/finance consequences before schema or workflow work. |
+| Medium | Historical same-year class movements | `class_allocation` stores one row per student/year; profile edits, target-year allocation reactivation and fee-category invoice corrections can overwrite `class_id`. Cross-year promotions already retain linked allocation records and a batch log. | Migration 082 adds a forward-only movement ledger for these verified write paths; never infer or backfill old moves. Apply and validate the migration in a safe database before deploying the profile query. |
+| Medium | Extend data-quality checks only with verified policy | `/students/data-quality` reports required admission/edit fields, unresolved class placement, and same-school repeated non-placeholder birth-certificate numbers as review-only duplicate candidates. No documents, learner identifiers or other duplicate heuristics are treated as required/authoritative. | Confirm configured school requirements for learner identifiers/documents and any further duplicate rules; keep exceptions actionable and never auto-merge. |
+| Medium | Parent/guardian relationship model | Existing parentID supports a shared guardian and sibling grouping, but multiple guardian roles/primary/emergency contacts per student were not verified. | Confirm real school workflow and migration/backfill rules before changing relationships. |
+| Low | Profile/register performance baseline | Profile requests several owning-module summaries sequentially; registers load all rows for complete register/print behavior. No safe production performance baseline is available. | Measure bounded test data and query counts; if pagination is introduced, retain full filtered print/export behavior and preserve tenant conditions. |
+| Low | Print/browser review | Supplied print previews showed stacked/unreliable output; current templates include print overrides but were not rendered in the local browser. | Validate A4 output, page breaks, repeating headers, applied filters and readable columns in the supported browser. |
 
-- Admission approval workflow.
-- Transfer management.
-- Withdrawal and leaving certificates.
-- Graduation and alumni/archive management.
-
-## Student identity and records
-
-- Student photo and QR/barcode ID card.
-- Document repository for birth certificates, prior academic records, transfer letters, medical forms, and fee agreements.
-- Digital admission-number enhancements.
-
-## Academic and welfare
-
-- Student-facing attendance summary.
-- Timetable/homework integration.
-- Learning analytics.
-- Medical, discipline, counselling, and special-needs workflows.
-
-## Parent engagement
-
-- Parent portal.
-- SMS/email notifications and communication history.
-- Mobile app integration.
-
-## Compliance and governance
-
-- Emergency contact management.
-- Consent/retention workflows.
-- Field-level access review and audit history.
-
-Each proposal requires verified data sources, business workflow, permissions, privacy review, impact analysis, and separate authorization before implementation.
+Items already implemented and covered in the current code, such as the admission-register date/class/status filters and the profile's uniform issuance link, are recorded in `STUDENT_MODULE_GAP_ANALYSIS.md`; do not reimplement them without evidence that the target deployment lacks the changes.

@@ -35,3 +35,11 @@ Decisions below guide the Student UI modernization. Revisit a decision only by r
 ## Decision 008 — No silent behavior changes
 
 **Decision:** Routes, filters, form field names, validation, permissions, submitted data, and business rules remain unchanged. Any requested exception requires separate approval.
+
+## Decision 009 — Keep same-year class movement history forward-only
+
+**Evidence:** `class_allocation` has one row per student and academic year. Profile edits, allocation reactivation, and fee-category invoice correction can replace that row's `class_id`; cross-year promotion already retains linked allocations and a promotion log.
+
+**Decision:** Preserve only actual same-year class changes in an additive, school-scoped movement ledger. Record the source and authenticated actor where available; retain the fee correction reason when that existing workflow supplies one. Do not duplicate cross-year promotions, fabricate historical movements, or change allocation/promotion rules. Display movement records alongside annual allocation history and the existing Activity tab.
+
+**Release gate:** Apply migration 082 before deploying code that reads or writes this table. Verify movement and fee-account transaction behavior in a safe database before production use.

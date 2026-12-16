@@ -1,10 +1,12 @@
 # Current Student Module File Map
 
-Captured from the working tree on 2026-12-14. This map identifies files and routes; it is not permission to modify backend files.
+Captured from the working tree on 2026-12-14 and amended for the authorized functional modernization. Recheck paths and routes before each change; implementation authority is governed by the current change boundary in `README.md`.
 
 ## Templates
 
 ### In-scope UI
+
+- `templates/student_data_quality.html` — admin-only, read-only list of records missing fields required by the current admission/edit forms.
 
 - `templates/student_list.html` — directory.
 - `templates/admission_book.html` — admission register.
@@ -23,10 +25,10 @@ Captured from the working tree on 2026-12-14. This map identifies files and rout
 - `templates/studentt_profile.html` — apparent duplicate; route/use unknown, preserve.
 - `templates/base.html` — shared shell and school logo rendering. Any change here may affect the whole application; limit to an approved asset-reference fix and do not redesign global navigation.
 
-## Backend map (read-only reference for this presentation pass)
+## Backend map
 
-- `blueprints/students/routes.py` — Student blueprint routes and template rendering.
-- `blueprints/students/services.py` — Student queries and operations.
+- `blueprints/students/routes.py` — Student blueprint routes and template rendering; preserve existing URLs and access policy.
+- `blueprints/students/services.py` — Student queries and operations; use owning services and tenant scope for each read/write.
 - `blueprints/students/__init__.py` — blueprint export.
 - `app.py` — blueprint registration and endpoint compatibility helpers.
 - `core/permissions.py` — shared login/admin decorators; do not change.
@@ -40,6 +42,7 @@ Captured from the working tree on 2026-12-14. This map identifies files and rout
 - `/admit/bulk` — `students.bulk_admit_students` (GET/POST; admin-required).
 - `/admit/bulk/process` — `students.finalize_bulk_import` (POST; admin-required).
 - `/students` — `students.students_list` (GET; login-required).
+- `/students/data-quality` — `students.student_data_quality` (GET; admin-required; read-only and paginated).
 - `/students/admission-book` — `students.admission_book` (GET; login-required).
 - `/students/parents` — `students.parents_list` (GET; login-required).
 - `/student/<admno>` — `students.student_profile` (GET; login-required).
@@ -64,6 +67,11 @@ Captured from the working tree on 2026-12-14. This map identifies files and rout
 - `/api/class/remove-student/<allocation_id>`
 
 Do not rename or alter these routes in the modernization.
+
+## Related owner-module workflows
+
+- `blueprints/classes/routes.py` and `blueprints/classes/services.py` own academic-year placement, subject enrollment, bulk allocation and class promotion. Preserve `/api/class/<class_id>/add-students`, `/admin/classes/promote` and `/admin/get-classes-by-year`.
+- `class_allocation` and `classallocation` are the modern and legacy placement records. The modern schema has one allocation row per student and academic year; same-year class/stream movement therefore cannot retain multiple placement events without an approved additive history design.
 
 ## Tests and existing evidence
 

@@ -107,7 +107,7 @@
                     <strong>Destination:</strong> <span id="dest_summary">Select classes above</span>
                 </p>
                 <p class="text-sm text-blue-800 mt-2">
-                    ℹ️ Student count will be shown after class selection
+                    ℹ️ Student count reflects current school-scoped allocations and is rechecked before commit.
                 </p>
             </div>
 
@@ -130,7 +130,7 @@
             <li>• Promotion is an <strong>atomic operation</strong> — all students move or none do</li>
             <li>• Source and destination must be in consecutive academic years</li>
             <li>• Promotion history is automatically recorded in the audit log</li>
-            <li>• Student subject allocations are automatically copied to new class</li>
+            <li>• Students are enrolled in the destination class's configured subjects</li>
             <li>• Promoter ID and timestamp are recorded for compliance</li>
         </ul>
     </div>
@@ -156,6 +156,7 @@
                     const option = document.createElement('option');
                     option.value = cls.classID;
                     option.textContent = cls.display_name;
+                    option.dataset.studentCount = cls.current_student_count || 0;
                     select.appendChild(option);
                 });
                 updateSourceSummary();
@@ -183,6 +184,7 @@
                     const option = document.createElement('option');
                     option.value = cls.classID;
                     option.textContent = cls.display_name;
+                    option.dataset.studentCount = cls.current_student_count || 0;
                     select.appendChild(option);
                 });
                 updateDestSummary();
@@ -194,7 +196,10 @@
 
     function updateSourceSummary() {
         const select = document.getElementById('old_class_id');
-        const text = select.options[select.selectedIndex].text || 'Select class';
+        const option = select.options[select.selectedIndex];
+        const text = option && option.value
+            ? `${option.text} — ${option.dataset.studentCount || 0} currently allocated students`
+            : 'Select class';
         document.getElementById('source_summary').textContent = text;
     }
 
@@ -205,10 +210,22 @@
     }
 
     function confirmPromotion() {
-        const oldClass = document.getElementById('old_class_id').options[document.getElementById('old_class_id').selectedIndex].text;
-        const newClass = document.getElementById('new_class_id').options[document.getElementById('new_class_id').selectedIndex].text;
-        
-        return confirm(`⚠️ CONFIRM PROMOTION\n\nMove students from:\n${oldClass}\n\nTo:\n${newClass}\n\nThis operation cannot be undone without restoring from backup.`);
+        const oldSelect = document.getElementById('old_class_id');
+        const newSelect = document.getElementById('new_class_id');
+        const oldClass = oldSelect.options[oldSelect.selectedIndex].text;
+        const newClass = newSelect.options[newSelect.selectedIndex].text;
+        const sourceOption = oldSelect.selectedOptions[0];
+        const studentCount = sourceOption ? sourceOption.dataset.studentCount || '0' : '0';
+
+        return confirm(`CONFIRM PROMOTION
+
+Move ${studentCount} currently allocated student(s) from:
+${oldClass}
+
+To:
+${newClass}
+
+The server will validate the academic year and destination allocations before committing.`);
     }
 
     // Update summaries when selections change

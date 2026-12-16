@@ -122,3 +122,54 @@ def test_attendance_summary_query_is_school_scoped():
     assert 'from student_attendance a' in summary_query.lower()
     assert 'where a.school_id = %s' in summary_query.lower()
     assert 'and a.class_id = %s' in summary_query.lower()
+
+
+def test_student_attendance_counts_and_recent_rows_are_school_scoped_and_date_filtered():
+    connection = RecordingConnection(
+        responses=[
+            ('all', [
+                {'status': 'absent', 'total_records': 2},
+                {'status': 'late', 'total_records': 1},
+                {'status': 'present', 'total_records': 5},
+            ]),
+            ('all', [
+                {
+                    'id': 18,
+                    'attendance_date': date(2026, 4, 3),
+                    'class_name': 'Grade 4 A',
+                    'status': 'absent',
+                    'remarks': 'Sick',
+                },
+            ]),
+        ]
+    )
+    service = AttendanceService(connection, school_id=44)
+
+    result = service.get_student_attendance(
+        1001, start_date='2026-04-01', end_date='2026-04-03', limit=30
+    )
+
+    assert result == {
+        'counts': {'present': 5, 'absent': 2, 'late': 1, 'excused': 0},
+        'total_records': 8,
+        'records': [{
+            'id': 18,
+            'attendance_date': date(2026, 4, 3),
+            'class_name': 'Grade 4 A',
+            'status': 'absent',
+            'remarks': 'Sick',
+        }],
+    }
+
+    summary_query, summary_params = connection.cursor_obj.executed[0]
+    history_query, history_params = connection.cursor_obj.executed[1]
+    for query in (summary_query, history_query):
+        assert 'a.school_id = s.school_id' in query
+        assert 'a.school_id = c.school_id' in query
+        assert 'a.school_id = %s' in query
+        assert 'a.student_id = %s' in query
+    assert summary_params == [44, 1001, '2026-04-01', '2026-04-03']
+    assert history_params == [44, 1001, '2026-04-01', '2026-04-03', 30]
+    assert 'group by a.status' in summary_query.lower()
+    assert 'order by a.attendance_date desc, a.id desc' in history_query.lower()
+    assert 'limit %s' in history_query.lower()

@@ -13,6 +13,13 @@
 
     .admission-table-scroll { overflow-x: auto; }
 
+    .admission-table {
+        width: 100%;
+        min-width: 1120px;
+        table-layout: fixed;
+        border-collapse: collapse;
+    }
+
     .admission-table th {
         background: #f1f5f9;
         color: #334155;
@@ -22,7 +29,7 @@
         letter-spacing: 0.035em;
         padding: 0.75rem;
         border-bottom: 1px solid #cbd5e1;
-        white-space: nowrap;
+        white-space: normal;
     }
 
     .admission-table td {
@@ -175,9 +182,9 @@
             <table class="admission-table student-table w-full text-left border-collapse">
                 <caption class="sr-only">Official student admission register. {{ students|length }} record(s).</caption>
                 <colgroup>
-                    <col style="width:4%"><col style="width:8%"><col style="width:9%"><col style="width:18%">
-                    <col style="width:6%"><col style="width:12%"><col style="width:8%"><col style="width:16%">
-                    <col style="width:12%"><col style="width:7%">
+                    <col style="width:4%"><col style="width:8%"><col style="width:15%"><col style="width:16%">
+                    <col style="width:5%"><col style="width:11%"><col style="width:7%"><col style="width:14%">
+                    <col style="width:13%"><col style="width:7%">
                 </colgroup>
                 <thead>
                     <tr>
@@ -198,11 +205,7 @@
                     <tr class="student-row">
                         <td data-label="#" class="admission-row-number">{{ loop.index }}</td>
                         <td data-label="Admission No." class="admission-number font-mono font-bold">{{ s.AdmNo if s.AdmNo is not none else 'Not recorded' }}</td>
-                        <td data-label="Admission Date" class="admission-date">
-                            {% if s.Date_Adm %}
-                                {{ s.Date_Adm.strftime('%d %b %Y') if s.Date_Adm.strftime is defined else s.Date_Adm }}
-                            {% else %}Not recorded{% endif %}
-                        </td>
+                        <td data-label="Admission Date" class="admission-date">{{ format_admission_register_date(s.Date_Adm) }}</td>
                         <td data-label="Learner Name" class="font-semibold">
                             {% if s.AdmNo is not none %}
                                 <a href="{{ url_for('students.student_profile', admno=s.AdmNo) }}">

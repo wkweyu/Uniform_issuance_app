@@ -47,7 +47,7 @@
 
     .child-badge {
         display: inline-flex;
-        align-items: center;
+        align-items: flex-start;
         background-color: #eff6ff;
         color: #1d4ed8;
         border: 1px solid #bfdbfe;
@@ -56,6 +56,38 @@
         padding: 0.25rem 0.625rem;
         margin: 0.125rem;
         border-radius: 9999px;
+        text-decoration: none;
+        line-height: 1.25;
+    }
+
+    .child-badge:hover,
+    .child-badge:focus-visible {
+        background-color: #dbeafe;
+        text-decoration: underline;
+        outline: 2px solid #2563eb;
+        outline-offset: 2px;
+    }
+
+    .child-badge__details {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: 0.15rem 0.45rem;
+        align-items: baseline;
+    }
+
+    .child-badge__meta {
+        color: #475569;
+        font-size: 0.6875rem;
+        font-weight: 500;
+    }
+
+    .parents-table th:first-child,
+    .parents-table td:first-child {
+        width: 4%;
+        min-width: 3rem;
+        white-space: nowrap;
+        overflow-wrap: normal;
+        word-break: normal;
     }
 
     /* Dedicated Print Report Styles */
@@ -92,6 +124,32 @@
             border-collapse: collapse !important;
             table-layout: fixed !important;
             display: table !important;
+        }
+
+        /* Allocate print width according to the content in each register column. */
+        .student-module .parents-table th:nth-child(1),
+        .student-module .parents-table td:nth-child(1) { width: 4% !important; }
+        .student-module .parents-table th:nth-child(2),
+        .student-module .parents-table td:nth-child(2) { width: 14% !important; }
+        .student-module .parents-table th:nth-child(3),
+        .student-module .parents-table td:nth-child(3) { width: 12% !important; }
+        .student-module .parents-table th:nth-child(4),
+        .student-module .parents-table td:nth-child(4) { width: 8% !important; }
+        .student-module .parents-table th:nth-child(5),
+        .student-module .parents-table td:nth-child(5) { width: 17% !important; }
+        .student-module .parents-table th:nth-child(6),
+        .student-module .parents-table td:nth-child(6) { width: 10% !important; }
+        .student-module .parents-table th:nth-child(7),
+        .student-module .parents-table td:nth-child(7) { width: 10% !important; }
+        .student-module .parents-table th:nth-child(8),
+        .student-module .parents-table td:nth-child(8) { width: 25% !important; }
+
+        .student-module .parents-table th:nth-child(1),
+        .student-module .parents-table td:nth-child(1) {
+            min-width: 12mm !important;
+            white-space: nowrap !important;
+            overflow-wrap: normal !important;
+            word-break: normal !important;
         }
 
         /* Keep the official register tabular when the mobile card rules are active. */
@@ -141,18 +199,39 @@
 
         .parents-table td {
             border: 1px solid #cbd5e1 !important;
-            padding: 5px 6px !important;
-            font-size: 8pt !important;
+            padding: 3px 4px !important;
+            font-size: 7.25pt !important;
+        }
+
+        .parents-table td:nth-child(3),
+        .parents-table td:nth-child(4),
+        .parents-table td:nth-child(7) {
+            white-space: nowrap !important;
+        }
+
+        .parents-table td:nth-child(5) {
+            overflow-wrap: anywhere !important;
         }
 
         .child-badge {
+            display: inline !important;
             background: transparent !important;
             border: none !important;
             color: #000000 !important;
             padding: 0 !important;
-            margin: 0 4px 0 0 !important;
-            font-size: 8pt !important;
+            margin: 0 !important;
+            font-size: 7pt !important;
             font-weight: normal !important;
+            text-decoration: none !important;
+        }
+
+        .child-badge__details {
+            display: inline !important;
+        }
+
+        .child-badge__meta {
+            color: #000000 !important;
+            font-size: 7pt !important;
         }
 
         .child-badge::after {
@@ -168,7 +247,7 @@
         display: none;
     }
 
-    @media (max-width: 800px) {
+    @media screen and (max-width: 800px) {
         .parents-table-container {
             overflow-x: auto;
         }
@@ -352,9 +431,16 @@
                             {% if p.children %}
                                 <div class="flex flex-wrap gap-1">
                                     {% for child in p.children %}
-                                        <span class="child-badge">
-                                            <i class="fas fa-child text-blue-500 mr-1 print-hide"></i>{{ child }}
-                                        </span>
+                                        <a class="child-badge"
+                                           href="{{ url_for('students.student_profile', admno=child.admno) }}"
+                                           aria-label="Open {{ child.name }} student profile, admission number {{ child.admno }}">
+                                            <i class="fas fa-child text-blue-500 mr-1 print-hide" aria-hidden="true"></i>
+                                            <span class="child-badge__details">
+                                                <span>{{ child.name }} (#{{ child.admno }})</span>
+                                                {% if child.class_name %}<span class="child-badge__meta">{{ child.class_name }}</span>{% endif %}
+                                                <span class="child-badge__meta">{{ child.status }}</span>
+                                            </span>
+                                        </a>
                                     {% endfor %}
                                 </div>
                             {% else %}

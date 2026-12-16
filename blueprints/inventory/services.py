@@ -1,8 +1,10 @@
 import pymysql
 from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Dict, List, Optional
 from core.audit import audit_log
 from core.tenancy import require_current_school_id
+from blueprints.fees.services import FeesError, FeesService
 from flask import g
 
 class InventoryService:
@@ -27,6 +29,21 @@ class InventoryService:
 
     def get_uniform_items_for_group(self, class_group: str) -> List[Dict]:
         self.cursor.execute("SELECT item_name, price FROM uniform_prices WHERE class_group = %s AND school_id = %s", (class_group, self.school_id))
+        return self.cursor.fetchall()
+
+    def get_uniform_issuance_items(self, class_group: str) -> List[Dict]:
+        """Load the class catalog and its same-school stock in one read."""
+        self.cursor.execute("""
+            SELECT up.item_name, up.price, ist.item_id,
+                   COALESCE(ist.current_stock, 0) AS current_stock
+            FROM uniform_prices up
+            LEFT JOIN item_stock ist
+                ON ist.item_name = up.item_name
+                AND ist.school_id = up.school_id
+            WHERE up.class_group = %s
+              AND up.school_id = %s
+            ORDER BY up.item_name
+        """, (class_group, self.school_id))
         return self.cursor.fetchall()
 
     @audit_log('add_uniform_item')
@@ -79,26 +96,28 @@ class InventoryService:
         self.cursor.execute("""
             SELECT up.item_name,
                 GROUP_CONCAT(DISTINCT up.class_group ORDER BY up.class_group) as class_groups,
+                ist.item_id,
                 COALESCE(ist.current_stock, 0) as current_stock,
                 COALESCE(ist.reorder_level, 10) as reorder_level,
                 ist.last_restock_date
             FROM uniform_prices up
             LEFT JOIN item_stock ist ON up.item_name = ist.item_name AND up.school_id = ist.school_id
             WHERE up.school_id = %s
-            GROUP BY up.item_name, ist.current_stock, ist.reorder_level, ist.last_restock_date
+            GROUP BY up.item_name, ist.item_id, ist.current_stock, ist.reorder_level, ist.last_restock_date
             ORDER BY up.item_name
         """, (self.school_id,))
         return self.cursor.fetchall()
 
     @audit_log('adjust_stock')
-    def adjust_stock(self, item_name: str, quantity: int, type: str, user_id: int, notes: str = "", reference: str = ""):
+    def adjust_stock(self, item_name: str, quantity: int, type: str, user_id: int, notes: str = "", reference: str = "", commit: bool = True):
         # Get current stock
         self.cursor.execute("SELECT current_stock, item_id FROM item_stock WHERE item_name = %s AND school_id = %s", (item_name, self.school_id))
         current = self.cursor.fetchone()
 
         if not current:
             self.cursor.execute("INSERT INTO item_stock (item_name, current_stock, reorder_level, updated_at, school_id) VALUES (%s, 0, 10, NOW(), %s)", (item_name, self.school_id))
-            self.connection.commit()
+            if commit:
+                self.connection.commit()
             self.cursor.execute("SELECT current_stock, item_id FROM item_stock WHERE item_name = %s AND school_id = %s", (item_name, self.school_id))
             current = self.cursor.fetchone()
 
@@ -119,7 +138,8 @@ class InventoryService:
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (item_id, type, quantity, prev_stock, new_stock, reference, notes, user_id, self.school_id))
 
-        self.connection.commit()
+        if commit:
+            self.connection.commit()
 
     def get_stock_movements(self, start_date: Optional[str] = None, end_date: Optional[str] = None) -> List[Dict]:
         query = """
@@ -151,8 +171,17 @@ class InventoryService:
         self.cursor.execute(query, params)
         return self.cursor.fetchall()
 
-    def get_current_term(self):
-        self.cursor.execute("SELECT id, term_number, year FROM uniform_term_dates WHERE CURDATE() BETWEEN start_date AND end_date AND school_id = %s LIMIT 1", (self.school_id,))
+    def get_current_term(self, for_update: bool = False):
+        query = """
+            SELECT id, term_number, year
+            FROM uniform_term_dates
+            WHERE CURDATE() BETWEEN start_date AND end_date AND school_id = %s
+            ORDER BY start_date DESC, id DESC
+            LIMIT 1
+        """
+        if for_update:
+            query += " FOR UPDATE"
+        self.cursor.execute(query, (self.school_id,))
         return self.cursor.fetchone()
 
     def get_all_term_dates(self):
@@ -181,25 +210,40 @@ class InventoryService:
         """, (admno, self.school_id))
         return self.cursor.fetchone()
 
-    def _assert_student_belongs_to_school(self, admno: str) -> None:
+    def _assert_student_belongs_to_school(self, admno: str) -> Dict:
         if not admno:
             raise ValueError("Student admission number is required.")
-        if not self.get_student_by_admno(admno):
+        student = self.get_student_by_admno(admno)
+        if not student:
             raise ValueError("Student not found for the active school.")
+        return student
 
-    def _assert_item_belongs_to_school(self, item_name: str) -> None:
+    def _assert_item_belongs_to_school(self, item_name: str) -> Dict:
         self.cursor.execute(
-            "SELECT item_id FROM item_stock WHERE item_name = %s AND school_id = %s",
+            """
+            SELECT item_id, current_stock
+            FROM item_stock
+            WHERE item_name = %s AND school_id = %s
+            FOR UPDATE
+            """,
             (item_name, self.school_id),
         )
-        if not self.cursor.fetchone():
-            raise ValueError("Item not found for the active school.")
+        stock_record = self.cursor.fetchone()
+        if not stock_record:
+            raise ValueError(
+                f"No inventory stock record exists for {item_name} in the active school. "
+                "Stock may have changed since this form was opened; reload and verify this school's stock record before retrying."
+            )
+        return stock_record
 
-    def _validate_issuance_items(self, items) -> List[Dict]:
+    def _validate_issuance_items(self, items, class_group: str) -> List[Dict]:
         if not isinstance(items, list) or not items:
             raise ValueError("At least one issuance item is required.")
+        if not class_group:
+            raise ValueError("The student's class group is not configured for uniform pricing.")
 
         normalized_items = []
+        stock_records = {}
         for item in items:
             if not isinstance(item, dict):
                 raise ValueError("Each issuance item must be an object.")
@@ -209,23 +253,85 @@ class InventoryService:
                 raise ValueError("Each issuance item must include an item name.")
 
             try:
-                quantity = int(item.get('quantity', 0))
-            except (TypeError, ValueError):
+                submitted_quantity = Decimal(str(item.get('quantity', 0)))
+            except (InvalidOperation, TypeError, ValueError):
                 raise ValueError("Each issuance item must include a valid quantity.")
 
+            if not submitted_quantity.is_finite() or submitted_quantity != submitted_quantity.to_integral_value():
+                raise ValueError("Each issuance item must include a whole-number quantity.")
+            try:
+                quantity = int(submitted_quantity)
+            except (OverflowError, ValueError):
+                raise ValueError("Each issuance item must include a valid quantity.")
             if quantity <= 0:
                 raise ValueError("Each issuance item must have a quantity greater than zero.")
 
             try:
-                price = float(item.get('price', 0))
-                total = float(item.get('total', 0))
-            except (TypeError, ValueError):
+                submitted_price = Decimal(str(item.get('price')))
+                submitted_total = Decimal(str(item.get('total')))
+            except (InvalidOperation, TypeError, ValueError):
                 raise ValueError("Each issuance item must include valid price and total values.")
 
-            if price < 0 or total < 0:
+            if not submitted_price.is_finite() or not submitted_total.is_finite():
+                raise ValueError("Each issuance item must include finite price and total values.")
+            if submitted_price < 0 or submitted_total < 0:
                 raise ValueError("Each issuance item must include non-negative price and total values.")
+            try:
+                submitted_price_cents = submitted_price.quantize(Decimal('0.01'))
+                submitted_total_cents = submitted_total.quantize(
+                    Decimal('0.01'), rounding=ROUND_HALF_UP,
+                )
+            except InvalidOperation:
+                raise ValueError("Each issuance item must include valid price and total precision.")
+            if submitted_price != submitted_price_cents:
+                raise ValueError("Uniform prices must use no more than two decimal places.")
 
-            self._assert_item_belongs_to_school(item_name)
+            if item_name not in stock_records:
+                stock_records[item_name] = self._assert_item_belongs_to_school(item_name)
+
+            self.cursor.execute("""
+                SELECT MIN(price) AS minimum_price, MAX(price) AS maximum_price,
+                       COUNT(*) AS price_count
+                FROM uniform_prices
+                WHERE item_name = %s AND class_group = %s AND school_id = %s
+            """, (item_name, class_group, self.school_id))
+            configured_price = self.cursor.fetchone()
+            if not configured_price or not configured_price.get('price_count'):
+                raise ValueError(
+                    f"No uniform price is configured for {item_name} for this student's class group."
+                )
+            if configured_price['minimum_price'] is None or configured_price['maximum_price'] is None:
+                raise ValueError(
+                    f"No valid uniform price is configured for {item_name} for this student's class group."
+                )
+            if configured_price['minimum_price'] != configured_price['maximum_price']:
+                raise ValueError(
+                    f"Different prices are configured for {item_name} in this class group. "
+                    "Ask an administrator to correct the uniform price list."
+                )
+
+            try:
+                price = Decimal(str(configured_price['minimum_price'])).quantize(Decimal('0.01'))
+            except InvalidOperation:
+                raise ValueError(
+                    f"The configured price for {item_name} is invalid. "
+                    "Ask an administrator to correct the uniform price list."
+                )
+            if submitted_price != price:
+                raise ValueError(
+                    f"The configured price for {item_name} has changed. "
+                    "Reload the issuance form and try again."
+                )
+
+            try:
+                total = (price * quantity).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            except InvalidOperation:
+                raise ValueError(f"The quantity for {item_name} is too large to issue.")
+            if submitted_total_cents != total:
+                raise ValueError(
+                    f"The total for {item_name} does not match its quantity and configured price."
+                )
+
             normalized_items.append(
                 {
                     'item_name': item_name,
@@ -235,13 +341,78 @@ class InventoryService:
                 }
             )
 
+        requested_by_item = {}
+        for item in normalized_items:
+            requested_by_item[item['item_name']] = (
+                requested_by_item.get(item['item_name'], 0) + item['quantity']
+            )
+
+        for item_name, requested_quantity in requested_by_item.items():
+            raw_stock = stock_records[item_name].get('current_stock')
+            try:
+                available_stock = Decimal(str(raw_stock if raw_stock is not None else 0))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError(
+                    f"The recorded stock for {item_name} is invalid. "
+                    "Ask an administrator to correct the stock record."
+                )
+            if not available_stock.is_finite() or available_stock != available_stock.to_integral_value():
+                raise ValueError(
+                    f"The recorded stock for {item_name} is invalid. "
+                    "Ask an administrator to correct the stock record."
+                )
+            available_stock = int(available_stock)
+            if available_stock < 0:
+                raise ValueError(
+                    f"The recorded stock for {item_name} is negative. "
+                    "Correct the stock before issuing this item."
+                )
+            if requested_quantity > available_stock:
+                raise ValueError(
+                    f"Insufficient stock for {item_name}. Available: {available_stock}; "
+                    f"requested: {requested_quantity}."
+                )
+
         return normalized_items
+
+    def _post_uniform_fee_debit(
+        self, admno, term_info, year_id, issued_total, receipt_no, user_id,
+    ):
+        fees_service = FeesService(self.connection, school_id=self.school_id)
+        return fees_service.post_uniform_issuance_charge(
+            admno=admno,
+            year_id=year_id,
+            term_id=term_info['id'],
+            academic_year=term_info['year'],
+            term_number=term_info['term_number'],
+            amount=issued_total,
+            receipt_no=receipt_no,
+            user_id=user_id,
+            manage_transaction=False,
+        )
 
     @audit_log('process_uniform_issuance')
     def process_issuance(self, admno, items, user_id, receipt_no, total_amount):
         try:
-            self._assert_student_belongs_to_school(admno)
-            normalized_items = self._validate_issuance_items(items)
+            self.connection.begin()
+            student = self._assert_student_belongs_to_school(admno)
+            normalized_items = self._validate_issuance_items(items, student.get('class_group'))
+            term_info = self.get_current_term(for_update=True)
+            if not term_info or not term_info.get('year') or not term_info.get('term_number'):
+                raise ValueError('No active school term is configured for uniform issuance.')
+            self.cursor.execute("""
+                SELECT id FROM academic_years
+                WHERE year = %s AND school_id = %s
+                LIMIT 1 FOR UPDATE
+            """, (term_info['year'], self.school_id))
+            academic_year = self.cursor.fetchone()
+            if not academic_year:
+                raise ValueError('No academic year is configured for the active uniform term.')
+
+            issued_total = sum(
+                (item['total'] for item in normalized_items),
+                start=Decimal('0.00'),
+            ).quantize(Decimal('0.01'))
 
             # 1. Deduct stock and record movements
             for item in normalized_items:
@@ -251,14 +422,27 @@ class InventoryService:
                     'ISSUANCE', 
                     user_id, 
                     f"Issued to {admno}", 
-                    receipt_no
+                    receipt_no,
+                    commit=False,
                 )
 
                 # 2. Save to uniform_receipts
                 self.cursor.execute("""
-                    INSERT INTO uniform_receipts (receipt_no, AdmNo, item_name, quantity, price, total, issued_by, school_id, issued_on)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
-                """, (receipt_no, admno, item['item_name'], item['quantity'], item['price'], item['total'], user_id, self.school_id))
+                    INSERT INTO uniform_receipts
+                        (receipt_no, AdmNo, item_name, quantity, price, total, yr, term,
+                         issued_by, school_id, issued_on)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                """, (
+                    receipt_no, admno, item['item_name'], item['quantity'], item['price'],
+                    item['total'], term_info['year'], term_info['term_number'], user_id, self.school_id,
+                ))
+
+            try:
+                self._post_uniform_fee_debit(
+                    admno, term_info, academic_year['id'], issued_total, receipt_no, user_id,
+                )
+            except FeesError as exc:
+                raise ValueError(str(exc)) from exc
             
             self.connection.commit()
             return True

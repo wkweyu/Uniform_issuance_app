@@ -1,56 +1,50 @@
-# Baseline Inventory
+# Student Module Repository Inventory
 
-**Captured:** 2026-12-14 (repository/source inventory only)  
-**Visual screenshots:** Not captured in this documentation step.  
-**Test results:** Not run in this documentation step.
+**Repository snapshot:** branch `fix/student-profile-tabs`, HEAD `541f3336782f20dcb043474a388ed04e2522727a` before this implementation slice.
 
-## Pages in scope
+**Worktree:** contained unrelated pre-existing modifications and untracked files; all were preserved.
 
-| Page | Template | Route | Current behavior to preserve |
+**Test baseline:** 220 focused tests passed before the lifecycle correction; see `TEST_RESULTS.md`.
+
+**Visual baseline:** operator-supplied screenshots are evidence of the deployed UI they viewed. They are not screenshots of this local checkout; local authenticated browser capture remains unavailable.
+
+## Student pages and routes present in the repository
+
+| Page | Template | Route/workflow | Verified behavior in source |
 |---|---|---|---|
-| Student Directory | `templates/student_list.html` | `/students` | Search; class, status, route, admission-date filters; row selection and bulk toolbar; print; links to admission, registers, import, and profiles |
-| Admission Register | `templates/admission_book.html` | `/students/admission-book` | Search, print, student profile links, admission data table |
-| Parents & Guardians Register | `templates/parents_register.html` | `/students/parents` | Keyword/date filtering, print, guardian/student relationship information |
-| Student Profile | `templates/student_profile.html` | `/student/<admno>` | Academic history, fee summary and payments, uniforms, subjects, exam summaries, guardian, siblings, status action and print/edit links |
-| Manual Admission | `templates/student.html` | `/admit` | Existing student, placement, guardian, category, and transport inputs and validation |
-| Edit Student | `templates/edit_student.html` | `/student/<admno>/edit` | Existing student and guardian edits, class placement, validation and save flow |
-| Bulk Admission | `templates/bulk_admit.html` | `/admit/bulk` | CSV upload and preview workflow |
-| Bulk Import Preview | `templates/bulk_import_preview.html` | Rendered from `/admit/bulk`; final POST `/admit/bulk/process` | Row validation, preview, corrections/removals, final import |
+| Student Directory | `templates/student_list.html` | `/students` | Search and class/status/gender/category/route/admission-date/placement-year filters; 50-row pages with total count; filter-preserving page links; a full filtered print view; and current-page profile/selection actions. Placement-year search includes historical modern and legacy class allocations and year-specific archived class choices. Gender accepts existing M/F values (including legacy Male/Female); category uses existing Day/Boarding/Transport values. |
+| Admission Register | `templates/admission_book.html` | `/students/admission-book` | Search, class/status/admission date range filters, admission date and number columns, profile links, print-only heading/filter summary with generation time, and an A4 landscape table with repeated headers. ISO date/timestamp strings are formatted consistently, meaningful times/offsets are retained, and the one-source colgroup controls print widths. Service uses a dedicated all-record school-scoped query and resolves multiple legacy-current modern allocations to the latest calendar-year placement so a student appears once. Actual browser pagination remains unverified. |
+| Parents & Guardians Register | `templates/parents_register.html` | `/students/parents` | Search and registration-date filtering; linked children show admission number, current class when available and active/blocked status, with direct profile links; responsive and print table rules. |
+| Student Profile | `templates/student_profile.html` | `/student/<admno>` | Accessible tabs for Overview, Academic, Fee Statement, Uniforms, Subjects and Exams; admin-only Attendance tab matching the existing Attendance report gate. Existing guardian/sibling, allocation, fee/payment, uniform receipt, subject and exam data remain. Attendance displays saved status counts and up to 30 latest records, with optional date range. Uniform tab links to `/issue_uniform?admno=...`. |
+| Manual Admission | `templates/student.html` | `/admit` | Direct registration, student/guardian fields, placement and optional transport assignment; transport may invoke Fees invoice service. |
+| Edit Student | `templates/edit_student.html` | `/student/<admno>/edit` | Existing student/guardian/class edits. |
+| Bulk Admission | `templates/bulk_admit.html` | `/admit/bulk` | CSV upload, preview and final import path. |
+| Bulk Import Preview | `templates/bulk_import_preview.html` | Rendered from `/admit/bulk`; final POST `/admit/bulk/process` | Row validation/correction and import actions. |
+| Admission Form Print | `templates/print_admission_form.html` | `/print_admission_form/<admno>` | Existing printable admission form, including admission date. |
 
-## Related templates
+## Related authoritative modules
 
-- `templates/student_statement_summary.html` — inspect usage before styling; do not assume it is part of the profile tab.
-- `templates/student_subjects_select.html` — related subject workflow; not part of the initial visual page list unless needed for consistency.
-- `templates/studentt_profile.html` — duplicate-looking legacy template; usage is unknown and must be checked before any change. Do not delete it.
-- `templates/print_admission_form.html` — printable admission form reached through `/print_admission_form/<admno>`.
+- Classes: `blueprints/classes/routes.py`, `services.py`; modern and legacy allocations, subjects and promotion log. Bulk allocation is `/api/class/<class_id>/add-students`; whole-class promotion is `/admin/classes/promote`. Both remain Classes-owned. The `class_allocation` schema has a unique `(student_id, academic_year_id)` key, which constrains same-year transfer history.
+- Attendance: `blueprints/attendance/routes.py`, `services.py`; saved student attendance and logs plus school summary report. Admin Student Profiles read saved student records and totals through the same service; non-admin profile requests do not run the query; no attendance writes are performed from the profile.
+- Exams: `blueprints/exams/`; marks, assessments, scales, reports and analytics.
+- Fees/Finance: `blueprints/fees/`, `blueprints/finance/`; fee ledger, payment, account and sponsorship behavior.
+- Uniforms/Inventory: `blueprints/inventory/routes.py`, `services.py`; student issuance page, stock movement and `uniform_receipts`. Inspected issuance path does not call Fees/Finance to post a student debit.
+- Transport: `blueprints/transport/`; route assignment and reporting. Student admission/edit/profile consume route information.
+- Student master/guardians: `studentinfo`, `parentinfo`; `parentID` links a student to one current guardian reference and can group siblings.
 
-## Observed presentation issues
+## Source-versus-deployment distinction
 
-Based on supplied screenshots and source inspection:
+The local feature branch contains commit `d925519` (“Complete student register and profile improvements”), while the locally cached `origin/main` points to `c0d811c` and does not contain `d925519`. The Render dashboard screenshot previously supplied showed deployed commit `0af040e`. The deployed screenshots showing no admission date/filter and no visible uniform issuance action are therefore consistent with the live application using an older revision. This is a repository/history comparison, not a live Render status check. Do not infer that the local template change has been deployed.
 
-- The shared header shows a broken school logo in the supplied pages. `templates/base.html` uses `school.school_logo` as a static path when present; verify the configured path and intended fallback before changing it.
-- Global navigation is visually dense and wraps. Its structure is outside this Student-only redesign scope.
-- The Student Directory has a fixed-height nested scrolling table and visually crowded columns.
-- The Parents Register table can exceed the visible viewport width.
-- Student Profile has uneven whitespace and mixed information density.
-- Some values appear as `N/A`, dash, `0`, or raw timestamps. Each must be checked against source data before changing its display.
-- Page styles and print rules are locally defined and inconsistent.
+## Verified gaps and unresolved checks
 
-## Existing directory data behavior
+- The directory now uses 50-row pages and filtered totals. Its explicit full-filtered print mode is unbounded by design and needs large-register performance/print verification.
+- Student status is active/blocked only; no transfer, withdrawal, graduation or clearance workflow was verified.
+- The admin-only profile attendance panel is automated-test covered, including non-admin query gating; live report parity, authenticated browser interaction, and safe role-account verification still need operator confirmation.
+- No Student-specific document storage/upload/download workflow was found in the inspected code.
+- The Parents model does not establish multiple guardian roles per student.
+- The repository's uniform issuance path records stock/receipt details but has no visible fee debit/account posting call; reconcile this with the operator's reported integration before changing money movement.
+- Print CSS exists for both registers, but actual local browser print output, role visibility and mobile layouts were not verified.
+- The profile and both registers load multiple data sources/result rows. No safe live query/latency measurement was available; the class-scale service caches results by class, so repeated SQL was not verified.
 
-`StudentService.get_students_list` currently applies `LIMIT 500` only when no search or filters are supplied. It does not implement pagination. Do not remove or alter this behavior in a presentation-only change. Record pagination as deferred because solving it requires backend approval.
-
-## Existing data loaded for profile
-
-The profile route currently loads student details, class information/history, uniform history, subjects, sibling details, fee summary, payment history, termly fee statement, and exam summaries. No new data sources should be implied by the UI redesign.
-
-## Source of truth and historical notes
-
-`docs/STUDENT_MODULE_REGRESSION_BASELINE.md` predates this inventory and contains historical claims that conflict with the current tree, including a claim that `tests/test_students.py` does not exist. The current file exists. Treat current source and freshly recorded test evidence as authoritative; do not copy historical verification claims as current results.
-
-## Outstanding baseline work
-
-- Capture before screenshots at the viewports specified in `SCREENSHOT_GUIDE.md` using sanitized/test data.
-- Record current relevant test results in `TEST_RESULTS.md` before UI changes.
-- Record actual response/query performance only if a safe reproducible method is available; otherwise mark it unavailable rather than inventing measurements.
-- Confirm role-specific visibility against existing application permissions and safe test accounts.
+See `STUDENT_MODULE_GAP_ANALYSIS.md` for the categorized evidence matrix and acceptance criteria.

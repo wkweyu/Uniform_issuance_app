@@ -1,5 +1,4 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, g, jsonify
-from extensions import csrf
 from core.permissions import admin_required, login_required
 from core.db import get_db_connection
 from blueprints.inventory.services import InventoryService
@@ -172,13 +171,10 @@ def issue_uniform():
         # Get items for issuance
         items = []
         if student:
-            stock_by_name = {
-                row['item_name']: row.get('current_stock', 0)
-                for row in service.get_stock_levels()
-            }
-            items = service.get_uniform_items_for_group(student.get('class_group'))
+            items = service.get_uniform_issuance_items(student.get('class_group'))
             for item in items:
-                item['stock'] = stock_by_name.get(item['item_name'], 0)
+                item['stock'] = item.get('current_stock', 0)
+                item['inventory_configured'] = bool(item.get('item_id'))
 
         # Get term info
         term_info = service.get_current_term()
@@ -203,7 +199,6 @@ def issue_uniform():
 
 @inventory_bp.route('/submit_issuance', methods=['POST'])
 @login_required
-@csrf.exempt
 def submit_issuance():
     connection = get_db_connection(); service = InventoryService(connection)
     try:

@@ -36,6 +36,7 @@
             {% for row in data %}
             <tr class="student-row {{ 'bg-red-50/30' if not row.is_valid else 'hover:bg-gray-50/50' }} transition group">
               <td class="px-4 py-4" data-label="Status">
+                <input type="hidden" name="source_row_number[]" value="{{ row.source_row_number }}">
                 {% if row.is_valid %}
                   <span class="student-badge student-badge--success">
                     <i class="fas fa-check-circle mr-1"></i> Ready
@@ -44,6 +45,9 @@
                   <span class="student-badge student-badge--danger" title="{{ row.validation_errors|join(', ') }}">
                     <i class="fas fa-exclamation-triangle mr-1"></i> Error
                   </span>
+                  <ul class="mt-1 text-[10px] leading-snug text-red-700" aria-label="Row validation errors">
+                    {% for error in row.validation_errors %}<li>{{ error }}</li>{% endfor %}
+                  </ul>
                 {% endif %}
 
                 {% if row.has_sibling %}
@@ -63,13 +67,14 @@
               </td>
               <td class="px-4 py-4" data-label="Student Name and Details">
                 <div class="flex gap-1">
-                  <input type="text" name="fname[]" value="{{ row.fname }}" placeholder="First" class="px-2 py-1 border border-gray-200 rounded text-sm w-24">
+                  <input type="text" name="fname[]" value="{{ row.fname }}" placeholder="First" required class="px-2 py-1 border border-gray-200 rounded text-sm w-24">
                   <input type="text" name="mname[]" value="{{ row.mname }}" placeholder="Middle" class="px-2 py-1 border border-gray-200 rounded text-sm w-24">
-                  <input type="text" name="lname[]" value="{{ row.lname }}" placeholder="Last" class="px-2 py-1 border border-gray-200 rounded text-sm w-24">
+                  <input type="text" name="lname[]" value="{{ row.lname }}" placeholder="Last" required class="px-2 py-1 border border-gray-200 rounded text-sm w-24">
                 </div>
                 <div class="flex gap-2 mt-2">
                   <input type="date" name="dob[]" value="{{ row.dob }}" class="text-[10px] border border-gray-100 rounded px-1">
-                  <select name="gender[]" class="text-[10px] border border-gray-100 rounded">
+                  <select name="gender[]" required class="text-[10px] border border-gray-100 rounded">
+                    <option value="" disabled {{ 'selected' if not row.gender }}>Select gender</option>
                     <option value="M" {{ 'selected' if row.gender|upper == 'M' }}>M</option>
                     <option value="F" {{ 'selected' if row.gender|upper == 'F' }}>F</option>
                   </select>
@@ -90,7 +95,8 @@
                 {% endif %}
               </td>
               <td class="px-4 py-4" data-label="Category">
-                <select name="category[]" class="text-sm border border-gray-200 rounded px-2 py-1">
+                <select name="category[]" required class="text-sm border border-gray-200 rounded px-2 py-1">
+                  <option value="" disabled {{ 'selected' if not row.category }}>Select category</option>
                   <option value="Day" {{ 'selected' if row.category == 'Day' }}>Day</option>
                   <option value="Boarding" {{ 'selected' if row.category == 'Boarding' }}>Boarding</option>
                   <option value="Transport" {{ 'selected' if row.category == 'Transport' }}>Transport</option>
@@ -98,7 +104,7 @@
                 <input type="hidden" name="religion[]" value="{{ row.religion or 'Christianity' }}">
               </td>
               <td class="px-4 py-4" data-label="Transport Route">
-                <select name="route_id[]" class="text-sm border border-gray-200 rounded px-2 py-1 w-40">
+                <select name="route_id[]" {% if row.category == 'Transport' %}required{% endif %} class="text-sm border border-gray-200 rounded px-2 py-1 w-40">
                   <option value="">-- Select Route --</option>
                   {% for r in routes %}
                   <option value="{{ r.id }}" {{ 'selected' if row.route_id == r.id }}>
@@ -110,7 +116,7 @@
               <td class="px-4 py-4" data-label="Parent Details">
                 <div class="space-y-1">
                   <input type="text" name="parent_name[]" value="{{ row.parent_name }}" placeholder="Parent Name" class="block w-full text-xs px-2 py-1 border border-gray-200 rounded">
-                  <input type="text" name="parent_phone[]" value="{{ row.parent_phone }}" placeholder="Phone" class="block w-full text-xs px-2 py-1 border border-gray-200 rounded font-mono">
+                  <input type="text" name="parent_phone[]" value="{{ row.parent_phone }}" placeholder="Phone" required class="block w-full text-xs px-2 py-1 border border-gray-200 rounded font-mono">
                   <input type="hidden" name="parent_email[]" value="{{ row.parent_email }}">
                   <input type="hidden" name="parent_id_no[]" value="{{ row.parent_id_no }}">
                   <input type="hidden" name="residency[]" value="{{ row.residency }}">
@@ -131,7 +137,7 @@
       <div class="p-4 bg-gray-50 border-t flex flex-col md:flex-row md:items-center justify-between gap-3">
         <p class="text-sm text-gray-500">
           <i class="fas fa-info-circle mr-1"></i>
-          You can edit individual fields above. Rows with "Error" status must be corrected or removed before successful import.
+          First name, surname, gender, category, class, primary guardian phone and a route for Transport students are required. Correct or remove rows marked "Error" before importing.
         </p>
         <button type="submit" class="student-btn student-btn--primary">
             <i class="fas fa-cloud-upload-alt mr-2"></i> Confirm & Import Valid Data
@@ -140,4 +146,15 @@
     </div>
   </form>
 </div>
+<script>
+document.querySelectorAll('select[name="category[]"]').forEach(function (categorySelect) {
+  const routeSelect = categorySelect.closest('tr').querySelector('select[name="route_id[]"]');
+  const syncRouteRequirement = function () {
+    routeSelect.required = categorySelect.value === 'Transport';
+    if (!routeSelect.required) routeSelect.value = '';
+  };
+  categorySelect.addEventListener('change', syncRouteRequirement);
+  syncRouteRequirement();
+});
+</script>
 {% endblock %}

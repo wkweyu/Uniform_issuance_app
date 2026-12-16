@@ -218,6 +218,11 @@
     color: var(--student-color-danger-ink);
 }
 
+.student-module .student-badge--neutral {
+    background: #f1f5f9;
+    color: #475569;
+}
+
 .student-module .student-empty-state {
     padding: 1.5rem 1rem;
     color: var(--student-color-muted);
@@ -235,7 +240,7 @@
 
 .student-module .student-profile-tabs {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 0.25rem;
     overflow: visible;
 }
@@ -310,7 +315,7 @@
     outline-offset: 3px;
 }
 
-@media (max-width: 800px) {
+@media screen and (max-width: 800px) {
     .student-module .student-profile-tabs {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -320,7 +325,7 @@
     }
 }
 
-@media (max-width: 800px) {
+@media screen and (max-width: 800px) {
     .student-module .student-page {
         width: min(100% - 1rem, 88rem);
         padding-block: 1rem;

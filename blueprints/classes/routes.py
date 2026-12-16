@@ -461,10 +461,14 @@ def get_class_subjects(class_id):
 def get_classes_by_year():
     year_id = request.args.get('year_id')
     if not year_id:
-        return jsonify({'success': False, 'error': 'year_id required'})
+        return jsonify({'success': False, 'error': 'year_id required'}), 400
+    try:
+        year_id = _required_int(year_id, 'year_id')
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
     connection = get_db_connection()
     service = ClassManagementService(connection)
     try:
-        return jsonify({'success': True, 'classes': service.get_classes_by_year(int(year_id))})
+        return jsonify({'success': True, 'classes': service.get_classes_by_year(year_id)})
     finally:
         connection.close()
