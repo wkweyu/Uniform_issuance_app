@@ -982,6 +982,13 @@ def test_fees_service_scopes_student_balance_to_school():
     assert 'where admno = %s and school_id = %s' in query.lower()
 
 
+def test_fees_service_defines_no_ledger_balance_as_zero():
+    connection = RecordingConnection(responses=[('one', None)])
+    service = FeesService(connection, school_id=44)
+
+    assert str(service.get_student_balance(2002)) == '0.00'
+
+
 def test_student_profile_fee_statement_summary_is_school_scoped():
     connection = RecordingConnection(responses=[('all', [])])
     service = FeesService(connection, school_id=44)

@@ -7,7 +7,8 @@ These rules govern presentation only. They do not authorize data cleanup, change
 - Do not show technical placeholders such as `NULL` or a raw empty value.
 - Use context-aware labels such as “Not recorded,” “Not assigned,” “No guardian information,” or “No transport route” only when the source is actually missing.
 - A numeric `0` is a real value unless the field’s documented semantics prove otherwise. Never convert it automatically to “Not recorded.”
-- Do not infer a status from a blank value or from unrelated fields.
+- Do not infer a status from a blank value or from unrelated fields, except for the verified legacy binary `studentinfo.blocked` contract described below.
+- For `studentinfo.blocked`, reuse the current lifecycle service semantics across the profile, Directory, Admission Book, Data Quality report, and linked-child presentation: `YES`/`1`/`TRUE` means Blocked; `NO`/`0`/`FALSE` and legacy empty values mean Active. Unknown non-empty values remain visible as stored and are excluded from both Active and Blocked filters for review. This exception applies only to this binary field; it does not define other lifecycle, finance, attendance, or discipline statuses.
 
 ## Dates
 

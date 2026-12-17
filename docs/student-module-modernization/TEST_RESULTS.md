@@ -603,7 +603,7 @@ Migration 082 DDL validation:
 - The table did not exist before this check. The validation removed only the temporary table it created; it did not write student data or leave a persistent schema change.
 - Ran the shared movement writer against the temporary MariaDB table using synthetic identifiers only. Verified insert/read visibility, rollback removes an uncommitted row, commit persists the row, and cleaned up the synthetic row before dropping the table.
 
-Limitations: migration 082 has not been applied persistently to a shared or production database. Production concurrency/locking behavior and authenticated profile rendering against the new table remain unverified. Existing historical class moves cannot be recovered; no backfill is attempted. Individual promotion/repetition/correction workflows remain unverified.
+Limitations: migration 082 has not been applied to production. Production concurrency/locking behavior and authenticated profile rendering against the new table remain unverified. Existing historical class moves cannot be recovered; no backfill is attempted. Selected promotion is available locally; dedicated repetition decisions and promotion reversal remain unverified.
 
 ## Uniform issuance fee-posting restoration - 2026-12-17
 
@@ -779,3 +779,630 @@ Result: **951 passed, 8 failed** (959 collected) in 108.02 seconds. All failures
 - `test_platform_user_edit_page_shows_recent_audit_history`
 
 The first failure was rerun alone and reproduced. `platform_bp` and `tests/test_platform_routes.py` are unmodified in the current worktree, so these failures were left outside the Student Module scope. The latest Student/Fees/Exam/route/migration/Inventory-isolation run remains **629 passed**; the final uniform missing-stock diagnostic change also passes its focused service test.
+
+## Follow-up verification - inventory ID and register layout - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_procurement_inventory_isolation.py::test_uniform_issuance_resolves_submitted_inventory_id_to_school_canonical_name tests/test_procurement_inventory_isolation.py::test_uniform_issuance_rejects_inventory_id_from_another_school tests/test_procurement_inventory_isolation.py::test_inventory_service_rejects_issuance_for_item_outside_active_school tests/test_blueprint_route_integration.py::test_profile_uniform_action_opens_selected_student_issuance_form tests/test_students.py::test_student_mobile_card_layout_is_limited_to_screen_media tests/test_students.py::test_parent_register_print_columns_use_content_weighted_widths tests/test_blueprint_route_integration.py::test_admission_book_route_forwards_filters_and_renders_dates_and_print_layout -q -p no:cacheprovider
+```
+
+Result: **7 passed** in 5.41 seconds. Coverage confirms the form submits the displayed inventory ID, the service resolves the active-school canonical name for catalog pricing, foreign-school IDs are rejected, the exact-name compatibility path remains, and the bundled grid classes and Admission Book widths are represented in the templates. This is focused regression coverage, not a rerun of the broad suite or a live billing transaction. Live issuance, financial reconciliation, authenticated role checks, and responsive interaction at exact CSS viewport sizes remain pending.
+
+## Selected-learner promotion and latest relevant regression - 2026-12-17
+
+Focused service and route selection:
+
+```text
+python -m pytest tests/test_procurement_inventory_isolation.py::test_class_management_service_promotes_students_with_school_scoped_updates tests/test_procurement_inventory_isolation.py::test_class_management_service_promotes_only_selected_current_students_atomically tests/test_procurement_inventory_isolation.py::test_class_management_service_rejects_stale_selected_student_before_writes tests/test_procurement_inventory_isolation.py::test_class_management_service_rejects_empty_or_malformed_promotion_selection tests/test_procurement_inventory_isolation.py::test_class_management_service_rejects_promotion_outside_next_configured_year tests/test_procurement_inventory_isolation.py::test_class_management_service_promotion_class_options_include_school_scoped_roster_counts tests/test_procurement_inventory_isolation.py::test_class_management_service_rejects_repeated_promotion_after_destination_allocation_exists tests/test_blueprint_route_integration.py::test_get_students_by_class_route_returns_school_scoped_current_roster tests/test_blueprint_route_integration.py::test_get_students_by_class_route_rejects_invalid_class_id tests/test_blueprint_route_integration.py::test_get_students_by_class_route_is_admin_only tests/test_blueprint_route_integration.py::test_class_promotion_page_exposes_whole_class_and_selected_student_modes tests/test_blueprint_route_integration.py::test_class_promote_route_forwards_selected_alphanumeric_students tests/test_blueprint_route_integration.py::test_class_promote_route_rejects_unknown_scope_without_promoting_whole_class -q -p no:cacheprovider
+```
+
+Result: **17 passed** in 5.32 seconds. The tests cover the retained whole-class path, selected alphanumeric Admission Numbers, duplicate normalization, stale/invalid selection rejection, tenant-scoped roster reads, admin-only access, destination-year and subject behavior, repeated-promotion conflict handling, and database connection closure on the promotion response. The promotion page's inline JavaScript also passed `node --check`.
+
+Latest relevant regression command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **645 passed** in 80.86 seconds. An initial run exposed a missing item-name fallback in the insufficient-stock diagnostic; the fallback was corrected and both the issuance-focused rerun (**4 passed**) and this full relevant regression passed afterward. This evidence is local; it does not verify production database rows, authenticated browser operation, migration deployment, or financial reconciliation.
+
+## Grade repetition and current relevant regression - 2026-12-17
+
+Focused promotion/repetition service and route selection:
+
+```text
+python -m pytest tests/test_procurement_inventory_isolation.py::test_class_management_service_promotes_students_with_school_scoped_updates tests/test_procurement_inventory_isolation.py::test_class_management_service_promotes_only_selected_current_students_atomically tests/test_procurement_inventory_isolation.py::test_class_management_service_rejects_stale_selected_student_before_writes tests/test_procurement_inventory_isolation.py::test_class_management_service_rejects_empty_or_malformed_promotion_selection tests/test_procurement_inventory_isolation.py::test_class_management_service_rejects_promotion_outside_next_configured_year tests/test_procurement_inventory_isolation.py::test_class_management_service_promotion_class_options_include_school_scoped_roster_counts tests/test_procurement_inventory_isolation.py::test_class_management_service_rejects_repeated_promotion_after_destination_allocation_exists tests/test_blueprint_route_integration.py::test_get_students_by_class_route_returns_school_scoped_current_roster tests/test_blueprint_route_integration.py::test_get_students_by_class_route_rejects_invalid_class_id tests/test_blueprint_route_integration.py::test_get_students_by_class_route_is_admin_only tests/test_blueprint_route_integration.py::test_class_promotion_page_exposes_whole_class_and_selected_student_modes tests/test_blueprint_route_integration.py::test_class_promote_route_forwards_selected_alphanumeric_students tests/test_blueprint_route_integration.py::test_class_promote_route_rejects_unknown_scope_without_promoting_whole_class tests/test_procurement_inventory_isolation.py::test_class_management_service_records_grade_repetition_in_existing_promotion_log tests/test_procurement_inventory_isolation.py::test_class_management_service_rejects_repetition_to_different_configured_grade tests/test_procurement_inventory_isolation.py::test_class_management_service_rejects_unknown_progression_type_before_transaction tests/test_blueprint_route_integration.py::test_class_promote_route_forwards_grade_repetition_decision -q -p no:cacheprovider
+```
+
+Result: **21 passed** in 4.62 seconds. The existing Classes workflow keeps whole-class promotion as the default and now also exposes a repeat-grade decision. Repetition must target the same configured class name and class-group code in the next academic year; the choice is written to the existing promotion log notes in the same transaction. The extension adds no endpoint or schema change.
+
+Latest relevant regression command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **649 passed** in 81.44 seconds. The promotion template's inline JavaScript also passed `node --check`. These are local checks; authenticated browser confirmation, production class/year data, concurrent progression attempts, deployed inventory-ID issuance behavior and live financial reconciliation remain unverified.
+
+## Parents Register pagination and full filtered print - 2026-12-17
+
+Focused service and route command:
+
+```text
+python -m pytest tests/test_students.py::test_parents_register_filters_dates_and_returns_linkable_student_details tests/test_students.py::test_parents_register_page_bounds_parent_rows_and_reports_pagination tests/test_students.py::test_parents_register_explicit_print_mode_returns_all_filtered_guardians tests/test_blueprint_route_integration.py::test_parents_register_route_forwards_filters_and_renders_print_register tests/test_blueprint_route_integration.py::test_parents_register_print_route_requests_full_filtered_register tests/test_blueprint_route_integration.py::test_parents_register_rejects_invalid_date_range_and_resets_filters tests/test_procurement_inventory_isolation.py::test_parent_register_empty_page_is_school_scoped -q -p no:cacheprovider
+```
+
+Result: **7 passed** in 7.58 seconds. A follow-up page-query-count assertion passed **1 test**. Tests cover the school-scoped guardian count/page/detail queries, 50-row limit, linked students, preserved keyword/date filters, invalid date handling, and an explicit unbounded filtered print view. Screen requests use five queries (including the two existing schema probes); full print uses four. Latency and MariaDB query plans were not measured.
+
+Latest relevant Student/Fees/Exam/route/migration/Inventory-isolation command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **653 passed** in 85.01 seconds. The first run had 652 passes and one older test failure because it asserted the service's former bare-list result; the test was updated to verify the new structured empty-page contract and its school scope, then the full relevant suite was rerun. Existing Parents screenshots/PDFs predate the new screen pagination and print handoff, so browser and print acceptance remain open.
+
+## Uniform issuance stable-ID follow-up - 2026-12-17
+
+Focused route and service checks for the current uncommitted item-ID submission change:
+
+```text
+python -m pytest tests/test_procurement_inventory_isolation.py::test_uniform_issuance_resolves_submitted_inventory_id_to_school_canonical_name tests/test_procurement_inventory_isolation.py::test_uniform_issuance_rejects_inventory_id_from_another_school tests/test_procurement_inventory_isolation.py::test_uniform_issuance_records_catalog_price_and_server_calculated_total tests/test_procurement_inventory_isolation.py::test_uniform_issuance_rolls_back_stock_and_receipt_when_fee_posting_fails tests/test_procurement_inventory_isolation.py::test_uniform_issuance_rejects_client_price_or_total_that_differs_from_catalog tests/test_procurement_inventory_isolation.py::test_uniform_issuance_rejects_quantity_above_available_stock_before_writes tests/test_procurement_inventory_isolation.py::test_uniform_issuance_checks_duplicate_item_quantities_as_one_stock_request tests/test_procurement_inventory_isolation.py::test_uniform_issuance_rejects_fractional_or_non_finite_quantity tests/test_blueprint_route_integration.py::test_uniform_issuance_page_submits_csrf_token_and_endpoint_rejects_missing_token -q -p no:cacheprovider
+```
+
+Result: **12 passed** in 2.40 seconds. Separate source inspection of the previously reported Render commit `0af040e` confirmed that its issuance validator looks up stock by submitted item name and raises the exact generic error shown in the production screenshot. The current worktree submits a stable inventory ID and rejects foreign-school IDs; it is still uncommitted and undeployed. This does not establish the live Render revision, production inventory rows, or exact accounting reconciliation.
+
+## Uniform issuance revalidation - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_procurement_inventory_isolation.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider -k "uniform_issuance or profile_uniform_action or inventory_submit_issuance"
+```
+
+Result: **16 passed, 471 deselected** in 4.52 seconds. This current-worktree run covers stable-ID/canonical-name resolution, tenant rejection, issuance validation and rollback, the selected-student form handoff, CSRF and submit-route handling. A read-only GitHub source fetch at `0af040e` independently confirmed that the historical issuance validator used the name-only lookup and emitted the screenshot's generic error. This does not verify the current Render revision, production rows or live fee/account reconciliation.
+
+## Register filter reset links - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py::test_admission_book_route_forwards_filters_and_renders_dates_and_print_layout tests/test_blueprint_route_integration.py::test_parents_register_route_forwards_filters_and_renders_print_register -q -p no:cacheprovider
+```
+
+Result: **2 passed** in 5.21 seconds. Rendered routes verify that active Admission Book and Parents Register filters remain selected and expose Clear/Reset links targeting the existing unfiltered URLs. No route or filter behavior changed.
+
+## Uniform issuance ID-only name resolution - 2026-12-17
+
+The stable-ID validator no longer requires a client display name when a valid `item_id` is present. It continues to require a name for legacy name-only clients. The new regression verifies that the service uses the same-school stock row's canonical item name to validate the configured price when the client name is empty.
+
+Latest relevant Student/Fees/Exam/route/migration/Inventory-isolation command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **654 passed** in 86.65 seconds. This covers the new ID-only case plus the previous suite. Browser operation, production stock rows, deployed revision, receipt/account reconciliation, and release migration application remain unverified.
+
+## Admission-number uniqueness compatibility - 2026-12-17
+
+Focused admission checks:
+
+```text
+python -m pytest tests/test_procurement_inventory_isolation.py::test_student_service_rejects_admission_number_already_used_by_another_school tests/test_procurement_inventory_isolation.py::test_student_bulk_import_rejects_admission_number_used_by_another_school tests/test_procurement_inventory_isolation.py::test_student_service_admit_student_writes_parent_and_class_allocation_for_school tests/test_procurement_inventory_isolation.py::test_student_service_generates_next_numeric_number_and_skips_global_collision -q -p no:cacheprovider
+```
+
+Result: **4 passed**. The new manual and bulk cases verify a globally occupied number cannot be inserted for another school under the current legacy key; the transaction rolls back when applicable and the shared named lock is released. This validates service behavior with recording-cursor fixtures; it does not verify production DDL or concurrent writes against MariaDB.
+
+## Complete relevant suite refresh - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **656 passed** in 85.27 seconds. This rerun includes the admission-number collision tests and the current profile, Parents Register, uniform stable-ID, progression, and migration regressions. It verifies local behavior with the suite fixtures; browser acceptance, production schema/migration state, live uniform stock and accounting reconciliation, and representative production-scale performance remain unverified.
+
+## Admission Book bounded pages and complete filtered print - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_students.py::test_admission_register_uses_complete_school_scoped_query_and_filters tests/test_students.py::test_admission_register_page_bounds_screen_rows_and_clamps_page tests/test_students.py::test_admission_register_print_mode_returns_all_filtered_rows_without_screen_limit tests/test_blueprint_route_integration.py::test_admission_book_route_forwards_filters_and_renders_dates_and_print_layout tests/test_blueprint_route_integration.py::test_admission_book_invalid_date_keeps_other_filters_and_clears_date_range tests/test_blueprint_route_integration.py::test_admission_book_print_route_uses_complete_filtered_result -q -p no:cacheprovider
+```
+
+Result: **6 passed** in 4.56 seconds. Normal screen requests count matching school-scoped students and return at most 50 ordered rows; page links preserve keyword, class, status, and date filters, and row numbering continues across pages. The explicit `print_all=1` path skips screen pagination and returns the complete filtered result. The focused change is read-only and keeps the existing route and filter names. The latest complete relevant Student/Fees/Exam/route/migration/Inventory-isolation suite passed **659 tests** in 87.47 seconds. The count/page query plan, browser print pagination, and physical print fit remain unverified.
+
+## Uniform issuance live-error follow-up - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_procurement_inventory_isolation.py::test_inventory_service_rejects_issuance_for_item_outside_active_school tests/test_procurement_inventory_isolation.py::test_uniform_issuance_resolves_submitted_inventory_id_to_school_canonical_name tests/test_procurement_inventory_isolation.py::test_uniform_issuance_can_resolve_name_when_only_inventory_id_is_submitted tests/test_procurement_inventory_isolation.py::test_uniform_issuance_rejects_inventory_id_from_another_school tests/test_blueprint_route_integration.py::test_profile_uniform_action_opens_selected_student_issuance_form tests/test_blueprint_route_integration.py::test_inventory_submit_issuance_route_rejects_malformed_payload tests/test_blueprint_route_integration.py::test_uniform_issuance_page_submits_csrf_token_and_endpoint_rejects_missing_token tests/test_blueprint_route_integration.py::test_inventory_submit_issuance_route_maps_service_validation_to_400 -q -p no:cacheprovider
+```
+
+Result: **8 passed**. The live screenshot's generic error matches the name-only validator in `origin/main`; the stable inventory-ID handoff is present only in the uncommitted local worktree. The screenshot does not identify which posted line failed, and no production stock rows were queried.
+
+## Student profile preservation and role checks - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py::test_student_directory_renders_pagination_and_full_filtered_print_link tests/test_blueprint_route_integration.py::test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters tests/test_blueprint_route_integration.py::test_student_status_route_requires_reason_before_database_access tests/test_blueprint_route_integration.py::test_student_status_route_denies_non_admin_before_database_access tests/test_blueprint_route_integration.py::test_student_data_quality_route_renders_admin_filtered_results tests/test_blueprint_route_integration.py::test_student_data_quality_route_denies_non_admin_before_database_access tests/test_students.py::test_student_status_toggle_flips_active_and_blocked_states tests/test_students.py::test_student_status_history_is_school_scoped_and_limit_is_bounded tests/test_students.py::test_profile_activity_timeline_reuses_dated_history_and_gates_admin_events tests/test_students.py::test_student_data_quality_duplicate_filter_is_school_scoped_and_read_only -q -p no:cacheprovider
+```
+
+Result: **13 passed**. The checks cover all rendered profile panels and Activity links, Data Quality Directory-link visibility and route denial, status mutation role/reason validation, school-scoped status history, and the read-only duplicate review. Live browser, keyboard, mobile, print, production-role and database/accounting verification remain pending.
+
+## Student Directory filter and preservation checks - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest -vv tests/test_blueprint_route_integration.py::test_student_directory_ignores_unsupported_gender_and_category_filters tests/test_blueprint_route_integration.py::test_student_directory_renders_pagination_and_full_filtered_print_link tests/test_blueprint_route_integration.py::test_student_directory_route_keeps_filters_and_page_in_context tests/test_blueprint_route_integration.py::test_student_directory_print_route_requests_all_filtered_records tests/test_students.py::test_student_directory_paginates_unique_school_scoped_filtered_results tests/test_students.py::test_student_directory_historical_class_options_include_school_year_archives tests/test_students.py::test_student_directory_full_result_mode_preserves_filters_without_limit -p no:cacheprovider
+```
+
+Result: **7 passed**. The route/render checks retain active filters in Previous/Next and full-print links, reset filters to the base URL, preserve the current directory actions and column labels, and show the existing empty state. Service checks cover bounded unique school-scoped pages, historical-year query construction and complete filtered results without a limit. Browser bulk-selection behavior, live modern/legacy allocation data, and physical print/mobile layout remain unverified.
+
+## Student Directory year-membership and Uniform issuance recheck - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_procurement_inventory_isolation.py::test_inventory_service_rejects_issuance_for_item_outside_active_school tests/test_procurement_inventory_isolation.py::test_uniform_issuance_resolves_submitted_inventory_id_to_school_canonical_name tests/test_procurement_inventory_isolation.py::test_uniform_issuance_can_resolve_name_when_only_inventory_id_is_submitted tests/test_procurement_inventory_isolation.py::test_uniform_issuance_rejects_inventory_id_from_another_school tests/test_blueprint_route_integration.py::test_profile_uniform_action_opens_selected_student_issuance_form tests/test_blueprint_route_integration.py::test_inventory_submit_issuance_route_rejects_malformed_payload tests/test_blueprint_route_integration.py::test_uniform_issuance_page_submits_csrf_token_and_endpoint_rejects_missing_token tests/test_blueprint_route_integration.py::test_inventory_submit_issuance_route_maps_service_validation_to_400 tests/test_students.py::test_student_directory_paginates_unique_school_scoped_filtered_results tests/test_students.py::test_student_directory_historical_class_options_include_school_year_archives tests/test_students.py::test_student_directory_full_result_mode_preserves_filters_without_limit tests/test_blueprint_route_integration.py::test_student_directory_route_keeps_filters_and_page_in_context tests/test_blueprint_route_integration.py::test_student_directory_print_route_requests_all_filtered_records -q -p no:cacheprovider
+```
+
+Result: **13 passed** in 4.65 seconds. Coverage includes the local stable inventory-ID handoff, same-school issuance validation, CSRF/route validation, and the historical-year directory query requiring an actual modern or legacy allocation in that year. Historical-year result behavior against populated MariaDB, the live deployed revision, browser behavior, and uniform fee/account reconciliation remain unverified. No production data was accessed.
+
+## Complete relevant regression refresh - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **660 passed** in 90.29 seconds. This includes the latest Student Directory historical-year query correction, uniform issuance stable-ID regressions, role/preservation checks, and relevant migration/service/route tests. It does not verify actual production deployment, populated-MariaDB historical allocation results, browser/print/accessibility behavior, migration rollout, or live uniform fee/account reconciliation. No production database was accessed.
+
+## Profile display rules and generated print timestamp - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py::test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters tests/test_students.py::test_admission_register_date_format_preserves_meaningful_time -q -p no:cacheprovider
+```
+
+Result: **11 passed**. Render coverage confirms missing payment mode is “Not recorded,” blank identity/placement values avoid `N/A`/assumed Cash, and the profile admission date, birth date and generated print timestamp use the shared formatter. The complete relevant Student/Fees/Exam/route/migration/Inventory-isolation suite was then rerun:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **662 passed** in 89.65 seconds. These are local automated checks; authenticated browser/print verification and production uniform stock/account reconciliation remain open. The production screenshot still shows the old generic name-based issuance error; the local stable-ID correction is not deployed.
+
+## Active/Blocked status presentation consistency - 2026-12-17
+
+Focused service, query, and rendered-profile command:
+
+```text
+python -m pytest tests/test_students.py::test_student_status_display_matches_existing_binary_status_semantics tests/test_students.py::test_admission_register_uses_complete_school_scoped_query_and_filters tests/test_students.py::test_admission_register_page_bounds_screen_rows_and_clamps_page tests/test_students.py::test_admission_register_print_mode_returns_all_filtered_rows_without_screen_limit tests/test_students.py::test_student_directory_paginates_unique_school_scoped_filtered_results tests/test_students.py::test_parents_register_filters_dates_and_returns_linkable_student_details tests/test_blueprint_route_integration.py::test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters tests/test_blueprint_route_integration.py::test_admission_book_route_forwards_filters_and_renders_dates_and_print_layout -q -p no:cacheprovider
+```
+
+Result: **17 passed**. Display labels, list filters, and status mutation now agree for the existing canonical/legacy binary values; unfamiliar stored values stay visible for review. The final complete relevant Student/Fees/Exam/route/migration/Inventory-isolation suite passed **676 tests** in 115.86 seconds. This does not establish which status values exist in production or replace authenticated browser verification.
+
+## Uniform issuance collation compatibility - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_procurement_inventory_isolation.py -k "inventory_service_scopes_student_and_receipt_register_reads_to_school or inventory_service_loads_issuance_catalog_and_school_stock_in_one_query or uniform_issuance" tests/test_blueprint_route_integration.py::test_profile_uniform_action_opens_selected_student_issuance_form tests/test_blueprint_route_integration.py::test_uniform_issuance_page_explains_when_student_or_catalog_cannot_load tests/test_blueprint_route_integration.py::test_uniform_issuance_page_submits_csrf_token_and_endpoint_rejects_missing_token -q -p no:cacheprovider
+```
+
+Result: **18 passed, 226 deselected**. This covers the collation-normalized class-group/catalog/stock and price comparisons, modern and legacy current-placement lookup, school scoping, actionable page states when student/class group/catalog data is missing, stock and billing regressions, and the profile-to-issuance handoff. It does not confirm catalog rows in the local browser or verify current production schema/data.
+
+## Complete relevant regression refresh after uniform lookup fallback - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **679 passed** in 121.62 seconds. This supersedes the prior relevant-suite total and includes the uniform issuance placement fallback, collation-safe comparisons, and actionable unavailable-data page tests. It remains local automated evidence; browser loading for the reported student, production data/schema, deployment state, and live financial reconciliation are not verified.
+
+## Complete relevant regression after uniform price maintenance repair - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **680 passed** in 114.19 seconds. Includes the uniform issuance class-group lookup fallback and the restored uniform price maintenance page, route rendering, and valid price update. This remains local automated evidence; browser confirmation against the operator's local database, production rows, migration rollout, and live financial reconciliation are still open.
+
+## Complete relevant regression after uniform price precision validation - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **683 passed** in 123.43 seconds. The suite includes uniform price manager rendering/update and rejects NaN, infinity, and prices with more than two decimal places. It remains local automated evidence; browser confirmation against the operator's database, live database/schema, migration rollout, and uniform fee/account reconciliation remain unverified.
+
+## Uniform empty-catalog administrator shortcut - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py::test_uniform_issuance_page_explains_when_student_or_catalog_cannot_load tests/test_blueprint_route_integration.py::test_uniform_issuance_page_hides_price_manager_shortcut_from_non_admins tests/test_blueprint_route_integration.py::test_profile_uniform_action_opens_selected_student_issuance_form -q -p no:cacheprovider
+```
+
+Result: **5 passed**. The shortcut appears only for an empty configured class-group catalog and an admin session; missing student/placement states and non-admin views do not show it. Browser verification against the operator's data remains pending.
+
+## Student profile admission-form quick action - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py::test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters -q -p no:cacheprovider
+```
+
+Result: **1 passed**. The profile now exposes the already-existing admission-form print route; the regression confirms it remains available to both admin and non-admin profile viewers while other role-gated actions retain their access behavior. Actual browser printing still needs review.
+
+## Student Directory malformed and reversed date filters - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py::test_student_directory_route_keeps_filters_and_page_in_context tests/test_blueprint_route_integration.py::test_student_directory_clears_invalid_date_range_and_preserves_other_filters tests/test_blueprint_route_integration.py::test_student_directory_renders_pagination_and_full_filtered_print_link -q -p no:cacheprovider
+```
+
+Result: **4 passed**. Valid dates still reach the service; malformed and reversed ranges are cleared before the query while other filters are preserved. No database was accessed. Browser/date-picker review remains pending.
+
+## Admission Book date and print correctness - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py -k 'admission_book' -q -p no:cacheprovider
+```
+
+Result: **3 passed**. Covers filtered page rendering, time-preserving admission dates, correct printed record count and full-print route forwarding.
+
+Complete relevant regression command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **691 passed** in 130.88 seconds. This does not replace authenticated browser/PDF review, production migration rollout, or live uniform/accounting reconciliation.
+
+## Student and uniform template syntax check - 2026-12-17
+
+Command:
+
+```text
+python -c "from app import app; names=['manage_stock.html','manage_prices.html','issue_form.html','student_profile.html','admission_book.html','parents_register.html']; print('\\n'.join(f'{name}: OK' if app.jinja_env.get_template(name) else f'{name}: MISSING' for name in names))"
+```
+
+Result: all six templates compiled successfully. This confirms local template syntax only; it does not reproduce the screenshot in a browser or identify the revision served by that browser.
+
+## Attendance module and profile access verification - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_attendance_routes.py tests/test_attendance_isolation.py -q -p no:cacheprovider
+```
+
+Result: **8 passed**. Tests cover attendance route behavior, tenant isolation, inclusive period parameters, and saved-row counting. The Student Profile integration test additionally verifies non-admin access does not render or query the Attendance panel. Production-data comparison remains unverified.
+
+## Student Directory bulk-selection feedback - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py::test_student_directory_renders_pagination_and_full_filtered_print_link -q -p no:cacheprovider
+```
+
+Result: **1 passed**. Render coverage checks the select-all control, per-row checkboxes, current-page print action, live selected-count announcement, and synchronization code for checked/indeterminate states. Browser interaction is not covered.
+
+Combined relevant regression command:
+
+```text
+python -m pytest tests/test_students.py tests/test_attendance_routes.py tests/test_attendance_isolation.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **699 passed** in 137.54 seconds.
+
+## Student Profile dash placeholders and zero-valued identity data - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py::test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters -q -p no:cacheprovider
+```
+
+Result: **1 passed**. A profile fixture containing dash markers for placement fields renders context-specific labels; National ID `0` remains visible.
+
+Combined relevant regression command:
+
+```text
+python -m pytest tests/test_students.py tests/test_attendance_routes.py tests/test_attendance_isolation.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider
+```
+
+Result: **699 passed** in 135.23 seconds.
+
+## Parents Register sensitive-field preservation source audit - 2026-12-17
+
+Compared the current service select list and template fields with `HEAD`. The modernization retains the same guardian and linked-child data fields; the Parents template changes are limited to pagination/row numbering. No additional fields or family finance summaries were exposed. This is a source audit, not a role-account browser test.
+
+## Admission/Edit/Import field-name preservation source audit - 2026-12-17
+
+Compared form `name` attributes in the Admission, Edit, Bulk Admission and Bulk Preview templates against the original inventory commit. No existing field name was removed or renamed. Bulk Preview adds only `source_row_number[]` metadata for source CSV line tracking and required markers that mirror the server's reviewed validation. Browser submission behavior remains unverified.
+
+
+## Uniform catalog name/code compatibility - 2026-12-17
+
+Command: `python -m pytest tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider`
+
+Result: **243 passed**. The issuance catalog resolves the school-configured class-group name and code in one school-scoped query, preserving legacy code-keyed prices. If both representations exist for an item, the configured-name row takes precedence. Recording fixtures verify query scope and duplicate selection; live catalog rows, stock, billing and browser rendering remain unverified.
+
+
+## Combined Student Module regression refresh - 2026-12-17
+
+Command: `python -m pytest tests/test_students.py tests/test_attendance_routes.py tests/test_attendance_isolation.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider`
+
+Result: **700 passed** in 129.39 seconds. This combined regression run includes the uniform catalog class-group name/code compatibility change. It does not replace the full repository suite, authenticated browser/print review, or production checks.
+
+
+## Stock Management actual-template route rendering - 2026-12-17
+
+Command: `python -m pytest tests/test_blueprint_route_integration.py::test_inventory_manage_stock_get_renders_blueprint_endpoint_links tests/test_blueprint_route_integration.py::test_inventory_manage_stock_route_rejects_invalid_quantity_before_service_call tests/test_blueprint_route_integration.py::test_inventory_manage_uniform_prices_renders_add_control_for_missing_group -q -p no:cacheprovider`
+
+Result: **3 passed**. The GET regression uses the actual `manage_stock.html` template and verifies the Procurement dashboard, stock ledger, print-level and stock-form endpoints resolve. This catches template `url_for` errors hidden by the older test's render stub.
+
+## Combined Student Module regression after stock-template fix - 2026-12-17
+
+The combined Student/Attendance/Fees/Exam/route/migration/inventory-isolation command above passed **701 tests** in 130.95 seconds.
+
+## Full repository regression after stock-template fix - 2026-12-17
+
+Command: `python -m pytest -q -p no:cacheprovider`
+
+Result: **1,015 passed, 8 failed** in 180.52 seconds. All 8 failures are in `tests/test_platform_routes.py` and assert unrelated platform subscriptions/dashboard/user-directory presentation. The Student/Inventory-related files changed by this work are not referenced by these failing test names. This is not a fully green repository suite; the platform failures remain open/out of scope for the Student Module modernization.
+
+
+## Route and inventory regression refresh after price-manager recovery - 2026-12-17
+
+Command: `python -m pytest tests/test_blueprint_route_integration.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider`
+
+Result: **506 passed** in 123.45 seconds. This includes actual `/manage_stock` template rendering, uniform price manager error return, issuance route and inventory tenant-isolation coverage. The full repository run immediately before this small redirect correction passed **1,015** and failed **8** unrelated platform-route presentation assertions; it has not been rerun after the redirect correction.
+
+
+## Student workflow template endpoint audit - 2026-12-17
+
+Command: `python -m pytest tests/test_blueprint_route_integration.py::test_student_module_templates_reference_registered_literal_endpoints tests/test_blueprint_route_integration.py::test_student_edit_discard_link_returns_to_profile tests/test_blueprint_route_integration.py::test_class_promotion_page_exposes_whole_class_and_selected_student_modes tests/test_blueprint_route_integration.py::test_profile_uniform_action_opens_selected_student_issuance_form -q -p no:cacheprovider`
+
+Result: **4 passed**. Eleven Student/register/admission/promotion/uniform templates were checked for literal `url_for` endpoints absent from the Flask route map. The endpoint audit found no remaining unresolved literal endpoints after correction. Route/render tests confirm Student Edit returns to the profile, promotion navigation resolves, and the issuance form posts to its existing endpoint.
+
+
+## Current Student route and Inventory regression refresh - 2026-12-17
+
+Command: `python -m pytest tests/test_blueprint_route_integration.py tests/test_procurement_inventory_isolation.py -q -p no:cacheprovider`
+
+Result: **508 passed** in 130.84 seconds after the Student workflow template endpoint audit and uniform price-manager error-recovery updates.
+
+
+## Current full repository regression - 2026-12-17
+
+Command: `python -m pytest -q -p no:cacheprovider`
+
+Result: **1,018 passed, 8 failed** in 183.40 seconds. The eight failing tests are in `tests/test_platform_routes.py` and cover platform subscription filters/entitlements, dashboard presentation, plan workflow, user badges, user directory display and audit history display. The Student/Inventory changes do not touch the platform route/template source. See the pytest output from this run for the full failure names; these failures remain unresolved and prevent a fully green repository suite.
+
+
+## Register mobile scroll-region regression - 2026-12-17
+
+Command: `python -m pytest tests/test_students.py::test_student_mobile_card_layout_is_limited_to_screen_media tests/test_students.py::test_student_register_tables_have_bounded_keyboard_scroll_regions_on_mobile tests/test_students.py::test_parent_register_print_columns_use_content_weighted_widths tests/test_blueprint_route_integration.py::test_admission_book_route_forwards_filters_and_renders_dates_and_print_layout -q -p no:cacheprovider`
+
+Result: **4 passed**. Covers the responsive CSS contract, keyboard-focusable scroll-region markup for both registers, parent print-column rules and Admission Book filter/date rendering. It does not replace browser verification at mobile viewport sizes.
+
+
+## Student, register and Inventory regression after mobile overflow correction - 2026-12-17
+
+Command: `python -m pytest tests/test_blueprint_route_integration.py tests/test_procurement_inventory_isolation.py tests/test_students.py -q -p no:cacheprovider`
+
+Result: **578 passed** in 125.24 seconds. This includes the mobile scroll-region regression and current route, service, and inventory isolation tests. It does not verify rendered behavior in a browser or the production environment.
+
+
+## Full repository regression after mobile overflow correction - 2026-12-17
+
+Command: `python -m pytest -q -p no:cacheprovider`
+
+Result: **1,019 passed, 8 failed** in 188.37 seconds. All eight failures are the same platform presentation assertions in `tests/test_platform_routes.py` (subscription reason/entitlement display, dashboard metrics/charts, plan workflow, user role badges/directory, and audit history). No Student Module or Inventory test failed. The full suite is not fully green; these platform failures remain outside the authorized Student Module scope.
+
+
+## Admission mobile keyboard verification and profile/uniform regression - 2026-12-17
+
+Focused command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py::test_profile_uniform_action_opens_selected_student_issuance_form tests/test_blueprint_route_integration.py::test_uniform_issuance_page_explains_when_student_or_catalog_cannot_load tests/test_blueprint_route_integration.py::test_uniform_issuance_page_hides_price_manager_shortcut_from_non_admins tests/test_blueprint_route_integration.py::test_inventory_manage_uniform_items_route_uses_service_reference_methods tests/test_blueprint_route_integration.py::test_inventory_manage_uniform_items_route_adds_missing_class_group_price tests/test_students.py::test_student_register_tables_have_bounded_keyboard_scroll_regions_on_mobile -q -p no:cacheprovider
+```
+
+Result: **8 passed** in 16.45 seconds. This verifies the local profile-to-selected-student issuance handoff, catalog empty/error handling, admin-only price-manager shortcut, price manager route references, class-group price control, and mobile scroll-region markup.
+
+An isolated Edge 159.0.4402.55 run loaded the current shared and Admission template CSS with synthetic rows at a 390px CSS viewport. `documentElement.scrollWidth` and `body.scrollWidth` were both 390px; the 1,120px table remained inside a 364px region. After focusing the region, 20 ArrowRight key presses moved its horizontal scroll position by 527px. This checks the corrected CSS and keyboard interaction, but not authenticated app rendering, touch scrolling, live data or printed output.
+
+After this run, an exact 390px Edge check loaded both current register styles with synthetic rows and sent 100 ArrowRight key presses to each focusable table region. Admission reached its 756px maximum offset (1,120px table in a 364px region); Parents reached its 686px maximum (1,050px table in a 364px region). Both documents stayed 390px wide and each region had `tabIndex=0`. This confirms keyboard access to all columns in the synthetic layout; touch and authenticated page behavior remain unverified.
+
+
+## Student Profile preservation audit - 2026-12-17
+
+Compared `templates/student_profile.html` in the worktree against `HEAD` and ran the profile attendance/tab integration, selected-student uniform handoff, and literal template-endpoint audit: **3 passed** in 12.29 seconds. The source diff showed no removed pre-existing profile field, section, tab, action, or link target. It adds the Admission Form print shortcut and Activity tab; display corrections retain existing status semantics and do not add or recalculate profile KPIs. Checklist items are marked with this scope and evidence. This is local source/test evidence, not a rendered authenticated browser review.
+
+
+## Current register print CSS PDF generation - 2026-12-17
+
+Generated fresh PDFs with Edge 159.0.4402.55 from synthetic HTML using the current `student-erp.css` and the current Admission Book / Parents Register inline CSS. The Admission fixture had 500 rows and rendered to 21 A4 landscape pages; the Parents fixture had 1,271 guardian rows and rendered to 56 A4 landscape pages. MediaBox dimensions were 841.92 × 594.96 points. PDFs are retained in `screenshots/print/current-css-check/`.
+
+This validates current print CSS pagination with synthetic table markup; it does not exercise the authenticated Flask route, filtered result handoff, or production data. An Edge PDF-viewer first-page screenshot attempt failed at Windows Mojo IPC startup, so human page-fit/readability and repeated-header review remain pending. The older before/after print PDFs remain unchanged.
+
+
+## Student Profile tab interaction check - 2026-12-17
+
+An isolated Edge 159.0.4402.55 page used the exact current `<script>` extracted from `templates/student_profile.html` with synthetic tab/panel markup. Clicking Uniforms selected the Uniforms tab, showed its panel, hid Overview, and set `profile_tab=uniform` in the URL. Focusing Uniforms and pressing ArrowRight selected Subjects, moved focus to Subjects, showed its panel, and set `profile_tab=subjects`. This validates the current tab JavaScript interaction path; it is not an authenticated app session or role/visibility check.
+
+## Stock and uniform catalog route verification - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_blueprint_route_integration.py::test_inventory_manage_stock_get_renders_blueprint_endpoint_links tests/test_blueprint_route_integration.py::test_inventory_manage_uniform_items_route_uses_service_reference_methods tests/test_blueprint_route_integration.py::test_inventory_manage_uniform_items_route_adds_missing_class_group_price tests/test_blueprint_route_integration.py::test_uniform_issuance_page_explains_when_student_or_catalog_cannot_load tests/test_blueprint_route_integration.py::test_uniform_issuance_page_hides_price_manager_shortcut_from_non_admins -q -p no:cacheprovider
+```
+
+Result: **7 passed** in 16.52 seconds. This renders the current Stock Management template against registered blueprint endpoints and covers the local price-manager and issuance empty-catalog states. It does not verify the operator's local database contents or production behavior. The reported `unknown tag 'endblock'` is not present in the current `manage_stock.html`; the previously recorded verified defect was stale un-namespaced endpoint references in the real template.
+
+
+## Attendance profile/report query parity review - 2026-12-17
+
+Command: python -m pytest tests/test_attendance_isolation.py tests/test_attendance_routes.py -q -p no:cacheprovider
+
+Result: 8 passed in 1.32 seconds. Source comparison confirms both report and profile use school-scoped saved attendance rows joined to the school class; their date bounds are inclusive (BETWEEN in the report, >= and <= in profile). Missing dates are not inferred as present. The tests do not reconcile a representative student's profile totals with the rendered aggregate report; this remains open for authenticated/live-data verification.
+
+
+## Executable Student Profile attendance/report parity - 2026-12-17
+
+Command: `python -m pytest tests/test_attendance_isolation.py -q -p no:cacheprovider`
+
+Result: **5 passed**. A new SQLite-backed regression executes both service queries on the same fixture and verifies the selected student's contribution, inclusive date endpoints, exclusion of a foreign-school duplicate identifier and out-of-range row, and saved-row-only totals. This verifies service/query behavior, not authenticated production rendering or live record reconciliation.
+
+
+## Admission Book rows-per-page behavior - 2026-12-17
+
+Command: `python -m pytest tests/test_blueprint_route_integration.py::test_admission_book_honors_supported_page_sizes_and_defaults_invalid_values tests/test_blueprint_route_integration.py::test_admission_book_route_forwards_filters_and_renders_dates_and_print_layout tests/test_blueprint_route_integration.py::test_admission_book_invalid_date_keeps_other_filters_and_clears_date_range tests/test_blueprint_route_integration.py::test_admission_book_print_route_uses_complete_filtered_result -q -p no:cacheprovider`
+
+Result: **7 passed** in 18.19 seconds. Verified 25 and 100 row selections reach the service and render selected in the form; unsupported and nonnumeric values default to 50. Existing filtered full-register printing and admission filters still pass.
+
+
+## Admission Book legacy status rendering - 2026-12-17
+
+Command: `python -m pytest tests/test_blueprint_route_integration.py::test_admission_book_route_forwards_filters_and_renders_dates_and_print_layout tests/test_students.py::test_student_status_display_matches_existing_binary_status_semantics -q -p no:cacheprovider`
+
+Result: **11 passed**. The rendered register now uses the shared Active/Blocked formatter; the route regression verifies a legacy stored `1` displays as Blocked instead of exposing the raw flag. Unknown values continue to be preserved by the shared formatter's service-level contract.
+
+
+## Manual Admission and Edit form error-state preservation - 2026-12-17
+
+Command: `python -m pytest tests/test_blueprint_route_integration.py::test_manual_admission_duplicate_keeps_submitted_values_and_selections tests/test_blueprint_route_integration.py::test_student_edit_service_error_keeps_submitted_values_and_selections tests/test_blueprint_route_integration.py::test_manual_admission_allows_blank_number_and_uses_service_generated_id tests/test_blueprint_route_integration.py::test_manual_admission_keeps_explicit_admission_number tests/test_blueprint_route_integration.py::test_manual_admission_number_is_optional_in_form -q -p no:cacheprovider`
+
+Result: **5 passed**. Duplicate admission and edit validation-error renders retain submitted values and selected options; existing admission success redirects and optional/generated admission-number behavior remain covered. This does not replace authenticated mobile/keyboard review.
+
+
+## Combined Student modernization regression refresh - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py tests/test_attendance_isolation.py tests/test_attendance_routes.py -q -p no:cacheprovider
+```
+
+Result: **712 passed** in 168.89 seconds. This includes the current Student Directory/Profile/registers, manual Admission/Edit, Attendance, Fees/Exam, migrations, route integration, and Inventory isolation regressions. It is local automated evidence; authenticated browser and live database behavior remain unverified.
+
+
+## Student Profile print data-display rules and fee zero semantics - 2026-12-17
+
+Command: python -m pytest tests/test_exam_fee_isolation.py::test_fees_service_defines_no_ledger_balance_as_zero tests/test_blueprint_route_integration.py::test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters -q -p no:cacheprovider
+
+Result: 2 passed. The profile render regression verifies unknown gender and missing category display consistently on screen/print and National ID zero remains visible. The Fees service regression confirms no ledger row is contractually a zero balance.
+
+
+## Admission/Edit preservation audit and Edit success redirect - 2026-12-17
+
+Command: python -m pytest tests/test_blueprint_route_integration.py::test_student_edit_success_keeps_profile_redirect tests/test_blueprint_route_integration.py::test_student_edit_service_error_keeps_submitted_values_and_selections tests/test_blueprint_route_integration.py::test_manual_admission_duplicate_keeps_submitted_values_and_selections tests/test_blueprint_route_integration.py::test_manual_admission_allows_blank_number_and_uses_service_generated_id tests/test_blueprint_route_integration.py::test_manual_admission_keeps_explicit_admission_number tests/test_blueprint_route_integration.py::test_manual_admission_number_is_optional_in_form -q -p no:cacheprovider
+
+Result: 6 passed. Baseline/current form controls have identical names and required markers; route authorization, CSRF fields, and success behavior were source-compared. Tests cover Admission and Edit success redirects plus retention of submitted form values after errors.
+
+
+## Combined Student modernization regression after preservation/display fixes - 2026-12-17
+
+Command:
+
+```text
+python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py tests/test_attendance_isolation.py tests/test_attendance_routes.py -q -p no:cacheprovider
+```
+
+Result: **714 passed** in 138.92 seconds. This refresh includes the Attendance query parity test, Student Profile print display rules, Admission Book page-size and status fixes, manual Admission/Edit error-value preservation, and Edit redirect coverage. Browser/live database and migration rollout checks remain outside this local run.
+
+
+## Historical placement-year query regression - 2026-12-17
+
+Command: python -m pytest tests/test_students.py::test_student_directory_historical_year_executes_modern_and_legacy_allocations tests/test_students.py::test_student_directory_historical_class_options_include_school_year_archives tests/test_students.py::test_student_directory_paginates_unique_school_scoped_filtered_results -q -p no:cacheprovider
+
+Result: 3 passed. The SQLite-backed service test executes modern and legacy historical allocation paths and class options with synthetic school-scoped records; it detected and verifies the corrected school scope on the legacy class join. This is query behavior coverage, not a production MariaDB data audit.
+
+The complete Student service test file was rerun after the historical legacy class-join scoping fix: 71 passed.
+
+
+## Combined regression after historical allocation scoping fix - 2026-12-17
+
+Command: python -m pytest tests/test_students.py tests/test_exam_fee_isolation.py tests/test_blueprint_route_integration.py tests/test_migration_runner.py tests/test_migration_081_student_status_history.py tests/test_migration_082_student_class_movement_history.py tests/test_procurement_inventory_isolation.py tests/test_attendance_isolation.py tests/test_attendance_routes.py -q -p no:cacheprovider
+
+Result: **715 passed** in 132.64 seconds. Includes the executable historical modern/legacy placement fixture and school-scoped class join correction. This does not verify production MariaDB records or browser output.
+
+
+## Student Directory bulk action JavaScript harness - 2026-12-17
+
+Executed the actual inline template JavaScript under Node with a synthetic DOM. Select-all ignored a hidden row; selected count/toolbar state updated; printSelected selected only checked rows and set the print count; afterprint restored the print state/count. Result: PASS. This is not a real-browser print or accessibility check.
+
+
+## Uniform issuance to Student Profile billed total source trace - 2026-12-17
+
+Command: python -m pytest tests/test_procurement_inventory_isolation.py::test_fees_service_posts_uniform_charge_to_legacy_and_modern_ledgers tests/test_procurement_inventory_isolation.py::test_fees_service_preserves_uniform_billing_when_votehead_is_not_configured tests/test_procurement_inventory_isolation.py::test_student_service_scopes_fee_and_exam_aggregates_to_school -q -p no:cacheprovider
+
+Result: 3 passed. Source and regression assertions confirm uniform posting inserts a fee_ledger CHARGE in the same transaction as its legacy fodebit entry; the Student Profile billed total sums CHARGE rows. No production account mapping or trigger was inspected.
+
+
+## Student Directory search consistency - 2026-12-17
+
+Command: python -m pytest tests/test_blueprint_route_integration.py::test_student_directory_route_keeps_filters_and_page_in_context tests/test_blueprint_route_integration.py::test_student_directory_clears_invalid_date_range_and_preserves_other_filters tests/test_blueprint_route_integration.py::test_student_directory_ignores_unsupported_gender_and_category_filters tests/test_blueprint_route_integration.py::test_student_directory_print_route_requests_all_filtered_records tests/test_blueprint_route_integration.py::test_student_directory_renders_pagination_and_full_filtered_print_link -q -p no:cacheprovider
+
+Result: **6 passed**. Rendered-route coverage confirms the six select filters no longer auto-submit and verifies active filters, reset, page navigation and full-filtered printing remain available.
+
+
+## Data Quality status display consistency - 2026-12-17
+
+Command: python -m pytest tests/test_blueprint_route_integration.py::test_student_data_quality_route_renders_admin_filtered_results tests/test_students.py::test_student_status_display_matches_existing_binary_status_semantics -q -p no:cacheprovider
+
+Result: **11 passed**. Render coverage verifies legacy 1 displays Blocked and an unknown status remains visible in a neutral badge instead of being mislabeled Active.
+
+Recheck including the admin-only authorization regression: 	est_student_data_quality_route_renders_admin_filtered_results, 	est_student_data_quality_route_denies_non_admin_before_database_access, and the shared status semantics cases passed **12 tests**.
+
+
+## Student Data Quality table keyboard access - 2026-12-17
+
+Command: python -m pytest tests/test_blueprint_route_integration.py::test_student_data_quality_route_renders_admin_filtered_results tests/test_blueprint_route_integration.py::test_student_data_quality_route_denies_non_admin_before_database_access -q -p no:cacheprovider
+
+Result: 2 passed. Render coverage confirms the results table region has an accessible name, 	abindex=0, and visible focus styling; the admin-only route guard remains enforced. This is source/render evidence, not a device-level mobile test.
+
+
+## Data Quality paging and filter preservation - 2026-12-17
+
+Command: python -m pytest tests/test_blueprint_route_integration.py::test_student_data_quality_route_renders_admin_filtered_results tests/test_blueprint_route_integration.py::test_student_data_quality_route_denies_non_admin_before_database_access tests/test_students.py::test_student_data_quality_is_school_scoped_searchable_and_paginated tests/test_students.py::test_student_data_quality_uses_safe_defaults_for_invalid_pagination_and_issue -q -p no:cacheprovider
+
+Result: **4 passed**. Service coverage verifies bounded page size, clamping and safe invalid parameters; route rendering verifies Previous/Next preserve the current query and issue filter.
+
+
+## Student Profile tab keyboard and navigation harness - 2026-12-17
+
+Executed the current inline profile-tab script under Node with a synthetic DOM. Verified ArrowLeft/Right wraparound, Home/End, click activation, focus movement, selected tab and visible panel state, URL query preservation, and popstate restoration. Result: PASS. Earlier isolated Edge verification covers ArrowRight; real authenticated mobile/assistive-technology acceptance remains open.
+
+
+## Student Profile official print branding and permission regression - 2026-12-17
+
+Command: `python -m pytest tests/test_blueprint_route_integration.py::test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters -q -p no:cacheprovider`
+
+Result: 1 passed. The rendered profile regression verifies the dedicated print sheet and print CSS, the active school branding in its heading, fee summary visibility for the authorized profile, and its absence when the Fees module grant is missing. This is route/render evidence; browser/PDF rendering remains pending.

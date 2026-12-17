@@ -15,9 +15,24 @@ STUDENT_DATA_QUALITY_ISSUES = (
 )
 
 
+def display_student_status(value):
+    """Display the existing binary blocked flag consistently across Student pages.
+
+    Empty legacy values follow the established toggle semantics and mean
+    Active. Unknown non-empty values are returned as stored for review.
+    """
+    raw_value = str(value or '').strip()
+    normalized = raw_value.upper()
+    if normalized in {'YES', '1', 'TRUE'}:
+        return 'Blocked'
+    if normalized in {'NO', '0', 'FALSE', ''}:
+        return 'Active'
+    return raw_value
+
+
 def format_admission_register_date(value):
     """Format stored admission-date values without discarding meaningful time."""
-    if value in (None, ''):
+    if value is None or (isinstance(value, str) and value.strip() in ('', '-')):
         return 'Not recorded'
 
     if isinstance(value, datetime):
@@ -819,9 +834,9 @@ class StudentService:
 
         if status_filter:
             if status_filter.upper() == 'ACTIVE':
-                where_clauses.append("(s.blocked = 'NO' OR s.blocked IS NULL OR s.blocked = '')")
+                where_clauses.append("UPPER(TRIM(COALESCE(s.blocked, ''))) IN ('NO', '0', 'FALSE', '')")
             elif status_filter.upper() == 'BLOCKED':
-                where_clauses.append("s.blocked = 'YES'")
+                where_clauses.append("UPPER(TRIM(COALESCE(s.blocked, ''))) IN ('YES', '1', 'TRUE')")
 
         normalized_gender = (gender_filter or '').strip().upper()
         if normalized_gender in {'M', 'F'}:
@@ -863,7 +878,9 @@ class StudentService:
             modern_allocation_year_filter = "AND ca.academic_year_id = directory_year.id"
             legacy_allocation_year_filter = "AND ca.thisYear = directory_year.year"
             year_join_params.append(academic_year_filter)
-            where_clauses.append("directory_year.id IS NOT NULL")
+            where_clauses.append(
+                "(modern_ca.id IS NOT NULL OR legacy_ca.allocationID IS NOT NULL)"
+            )
         else:
             directory_year_join = ""
             modern_allocation_year_filter = "AND ca.is_current = TRUE"
@@ -904,6 +921,7 @@ class StudentService:
                 )
             LEFT JOIN classes c_legacy
                 ON legacy_ca.classID = c_legacy.classID
+                AND legacy_ca.school_id = c_legacy.school_id
                 AND legacy_ca.school_id = s.school_id
             LEFT JOIN transport_routes tr
                 ON s.route_id = tr.id
@@ -1140,15 +1158,8 @@ class StudentService:
             'query': search_text,
         }
 
-    def get_admission_register(self, query=None, class_filter=None, status_filter=None,
-                               start_date=None, end_date=None):
-        """Return the complete school admission register with optional filters.
-
-        This intentionally does not apply the current-year or 500-row limit used
-        by the operational student directory: the admission register is a
-        permanent record of every learner admitted to this school.
-        """
-        cursor = self.connection.cursor()
+    def _admission_register_query_parts(self, query=None, class_filter=None, status_filter=None,
+                                        start_date=None, end_date=None):
         where_clauses = ["s.school_id = %s"]
         params = [self.school_id]
 
@@ -1175,9 +1186,9 @@ class StudentService:
 
         if status_filter:
             if status_filter.upper() == 'ACTIVE':
-                where_clauses.append("(s.blocked = 'NO' OR s.blocked IS NULL OR s.blocked = '')")
+                where_clauses.append("UPPER(TRIM(COALESCE(s.blocked, ''))) IN ('NO', '0', 'FALSE', '')")
             elif status_filter.upper() == 'BLOCKED':
-                where_clauses.append("s.blocked = 'YES'")
+                where_clauses.append("UPPER(TRIM(COALESCE(s.blocked, ''))) IN ('YES', '1', 'TRUE')")
 
         if start_date:
             where_clauses.append("DATE(s.Date_Adm) >= %s")
@@ -1186,25 +1197,7 @@ class StudentService:
             where_clauses.append("DATE(s.Date_Adm) <= %s")
             params.append(end_date)
 
-        cursor.execute(f"""
-            SELECT
-                s.AdmNo,
-                s.FName,
-                s.MName,
-                s.SName,
-                s.Sex,
-                s.Date_Adm,
-                s.category,
-                s.blocked,
-                s.stream,
-                p.pName,
-                p.phone1 AS parent_phone,
-                COALESCE(
-                    NULLIF(TRIM(c_current.display_name), ''),
-                    NULLIF(TRIM(c_current.class_name), ''),
-                    NULLIF(TRIM(c_legacy.display_name), ''),
-                    NULLIF(TRIM(c_legacy.class_name), '')
-                ) AS class_name
+        from_sql = """
             FROM studentinfo s
             LEFT JOIN parentinfo p
                 ON s.parentID = p.parentid AND s.school_id = p.school_id
@@ -1246,14 +1239,111 @@ class StudentService:
             LEFT JOIN classes c_legacy
                 ON legacy_ca.classID = c_legacy.classID
                 AND legacy_ca.school_id = s.school_id
-            WHERE {' AND '.join(where_clauses)}
+        """
+        return from_sql, ' AND '.join(where_clauses), params
+
+    def _fetch_admission_register_rows(self, from_sql, where_sql, params,
+                                       limit=None, offset=0):
+        cursor = self.connection.cursor()
+        sql = f"""
+            SELECT
+                s.AdmNo,
+                s.FName,
+                s.MName,
+                s.SName,
+                s.Sex,
+                s.Date_Adm,
+                s.category,
+                s.blocked,
+                s.stream,
+                p.pName,
+                p.phone1 AS parent_phone,
+                COALESCE(
+                    NULLIF(TRIM(c_current.display_name), ''),
+                    NULLIF(TRIM(c_current.class_name), ''),
+                    NULLIF(TRIM(c_legacy.display_name), ''),
+                    NULLIF(TRIM(c_legacy.class_name), '')
+                ) AS class_name
+            {from_sql}
+            WHERE {where_sql}
             ORDER BY
                 CASE WHEN s.Date_Adm IS NULL THEN 1 ELSE 0 END,
                 s.Date_Adm ASC,
                 CAST(s.AdmNo AS UNSIGNED) ASC,
                 s.AdmNo ASC
-        """, tuple(params))
+        """
+        query_params = list(params)
+        if limit is not None:
+            sql += " LIMIT %s OFFSET %s"
+            query_params.extend([limit, offset])
+        cursor.execute(sql, tuple(query_params))
         return cursor.fetchall()
+
+    def get_admission_register(self, query=None, class_filter=None, status_filter=None,
+                               start_date=None, end_date=None):
+        """Return the complete school admission register for official printing."""
+        from_sql, where_sql, params = self._admission_register_query_parts(
+            query=query,
+            class_filter=class_filter,
+            status_filter=status_filter,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        return self._fetch_admission_register_rows(from_sql, where_sql, params)
+
+    def get_admission_register_page(self, query=None, class_filter=None, status_filter=None,
+                                    start_date=None, end_date=None, page=1, per_page=50,
+                                    print_all=False):
+        """Return a bounded screen page or the complete filtered print register."""
+        from_sql, where_sql, params = self._admission_register_query_parts(
+            query=query,
+            class_filter=class_filter,
+            status_filter=status_filter,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        if print_all:
+            students = self._fetch_admission_register_rows(from_sql, where_sql, params)
+            return {
+                'students': students,
+                'total': len(students),
+                'page': None,
+                'per_page': None,
+                'pages': 1,
+            }
+
+        try:
+            per_page = max(1, min(int(per_page), 200))
+        except (TypeError, ValueError):
+            per_page = 50
+        try:
+            page = max(1, int(page or 1))
+        except (TypeError, ValueError):
+            page = 1
+
+        cursor = self.connection.cursor()
+        cursor.execute(
+            f"SELECT COUNT(DISTINCT s.AdmNo) AS total {from_sql} WHERE {where_sql}",
+            tuple(params),
+        )
+        count_row = cursor.fetchone() or {}
+        total = int(count_row.get('total') or 0)
+        pages = max(1, (total + per_page - 1) // per_page)
+        page = min(page, pages)
+        students = self._fetch_admission_register_rows(
+            from_sql,
+            where_sql,
+            params,
+            limit=per_page,
+            offset=(page - 1) * per_page,
+        )
+        return {
+            'students': students,
+            'total': total,
+            'page': page,
+            'per_page': per_page,
+            'pages': pages,
+        }
 
     def get_student_academic_history(self, admno):
         cursor = self.connection.cursor()
@@ -1413,7 +1503,14 @@ class StudentService:
         """, (f"%{query}%", f"%{query}%", f"%{query}%", self.school_id))
         return cursor.fetchall()
 
-    def get_parents_register(self, query=None, start_date=None, end_date=None):
+    def get_parents_register(self, query=None, start_date=None, end_date=None, page=1, per_page=50):
+        """Return a bounded school-scoped guardian page and total matching count.
+
+        Pass ``per_page=None`` only for the explicit complete-register print
+        view. Search matches guardian fields or a linked student's name or
+        admission number; children are loaded only for the guardians on the
+        requested page.
+        """
         cursor = self.connection.cursor()
 
         cursor.execute("SHOW COLUMNS FROM parentinfo LIKE 'parentid'")
@@ -1422,6 +1519,83 @@ class StudentService:
 
         cursor.execute("SHOW COLUMNS FROM parentinfo LIKE 'regDate'")
         has_regdate = cursor.fetchone() is not None
+
+        parent_where = ["p.school_id = %s"]
+        parent_params = [self.school_id]
+        detail_where = ["p.school_id = %s"]
+        detail_params = [self.school_id]
+
+        if query:
+            wildcard_q = f"%{query}%"
+            parent_where.append(f"""(
+                p.pName LIKE %s OR p.phone1 LIKE %s OR p.nationalID LIKE %s
+                OR EXISTS (
+                    SELECT 1 FROM studentinfo search_s
+                    WHERE search_s.parentID = p.{id_col}
+                      AND search_s.school_id = p.school_id
+                      AND (
+                          CONCAT_WS(' ', search_s.FName, search_s.MName, search_s.SName) LIKE %s
+                          OR CAST(search_s.AdmNo AS CHAR) LIKE %s
+                      )
+                )
+            )""")
+            parent_params.extend([wildcard_q] * 5)
+
+            # Keep the existing behavior: a guardian-field match shows all
+            # linked children, while a child-only match shows matching children.
+            detail_where.append("""(
+                p.pName LIKE %s OR p.phone1 LIKE %s OR p.nationalID LIKE %s
+                OR CONCAT_WS(' ', s.FName, s.MName, s.SName) LIKE %s
+                OR CAST(s.AdmNo AS CHAR) LIKE %s
+            )""")
+            detail_params.extend([wildcard_q] * 5)
+
+        if has_regdate and start_date:
+            parent_where.append("DATE(p.regDate) >= %s")
+            detail_where.append("DATE(p.regDate) >= %s")
+            parent_params.append(start_date)
+            detail_params.append(start_date)
+        if has_regdate and end_date:
+            parent_where.append("DATE(p.regDate) <= %s")
+            detail_where.append("DATE(p.regDate) <= %s")
+            parent_params.append(end_date)
+            detail_params.append(end_date)
+
+        parent_where_sql = " AND ".join(parent_where)
+        detail_where_sql = " AND ".join(detail_where)
+        cursor.execute(
+            f"SELECT COUNT(*) AS total FROM parentinfo p WHERE {parent_where_sql}",
+            tuple(parent_params),
+        )
+        count_row = cursor.fetchone() or {}
+        total = int(count_row.get('total') or 0)
+
+        if per_page is not None:
+            try:
+                per_page = max(1, min(int(per_page), 200))
+            except (TypeError, ValueError):
+                per_page = 50
+            try:
+                page = max(1, int(page or 1))
+            except (TypeError, ValueError):
+                page = 1
+            pages = max(1, (total + per_page - 1) // per_page)
+            page = min(page, pages)
+            offset = (page - 1) * per_page
+            order_by = f"p.regDate DESC, p.{id_col} DESC" if has_regdate else f"p.{id_col} DESC"
+            cursor.execute(
+                f"""SELECT p.{id_col} AS pid
+                    FROM parentinfo p
+                    WHERE {parent_where_sql}
+                    ORDER BY {order_by}
+                    LIMIT %s OFFSET %s""",
+                tuple(parent_params + [per_page, offset]),
+            )
+            parent_ids = [row['pid'] for row in cursor.fetchall()]
+        else:
+            page = None
+            pages = 1
+            parent_ids = None
 
         base_query = f"""
             SELECT
@@ -1468,37 +1642,25 @@ class StudentService:
             LEFT JOIN classes c_legacy
                 ON c_legacy.classID = legacy_ca.classID
                 AND c_legacy.school_id = legacy_ca.school_id
-            WHERE p.school_id = %s
+            WHERE {detail_where_sql}
         """
 
-        params = [self.school_id]
-
-        if query:
-            base_query += """ AND (
-                p.pName LIKE %s OR
-                p.phone1 LIKE %s OR
-                p.nationalID LIKE %s OR
-                CONCAT_WS(' ', s.FName, s.MName, s.SName) LIKE %s OR
-                s.AdmNo LIKE %s
-            )"""
-            wildcard_q = f"%{query}%"
-            params.extend([wildcard_q, wildcard_q, wildcard_q, wildcard_q, wildcard_q])
-
-        if start_date and has_regdate:
-            base_query += " AND DATE(p.regDate) >= %s"
-            params.append(start_date)
-
-        if end_date and has_regdate:
-            base_query += " AND DATE(p.regDate) <= %s"
-            params.append(end_date)
-
-        if has_regdate:
-            base_query += f" ORDER BY p.regDate DESC, p.{id_col} DESC, s.AdmNo ASC"
+        if parent_ids is not None:
+            if not parent_ids:
+                rows = []
+            else:
+                placeholders = ', '.join(['%s'] * len(parent_ids))
+                base_query += f" AND p.{id_col} IN ({placeholders})"
+                detail_params.extend(parent_ids)
+                order_by = f"p.regDate DESC, p.{id_col} DESC, s.AdmNo ASC" if has_regdate else f"p.{id_col} DESC, s.AdmNo ASC"
+                base_query += f" ORDER BY {order_by}"
+                cursor.execute(base_query, tuple(detail_params))
+                rows = cursor.fetchall()
         else:
-            base_query += f" ORDER BY p.{id_col} DESC, s.AdmNo ASC"
-
-        cursor.execute(base_query, tuple(params))
-        rows = cursor.fetchall()
+            order_by = f"p.regDate DESC, p.{id_col} DESC, s.AdmNo ASC" if has_regdate else f"p.{id_col} DESC, s.AdmNo ASC"
+            base_query += f" ORDER BY {order_by}"
+            cursor.execute(base_query, tuple(detail_params))
+            rows = cursor.fetchall()
 
         results_by_parent = {}
         for r in rows:
@@ -1521,19 +1683,24 @@ class StudentService:
                 child_key = str(child_admno)
                 parent = results_by_parent[parent_id]
                 if child_key not in parent['_child_ids']:
-                    blocked_value = str(r.get('child_blocked') or '').strip().upper()
                     parent['children'].append({
                         'admno': child_admno,
                         'name': (r.get('child_name') or '').strip() or f'Student {child_key}',
                         'class_name': r.get('child_class'),
-                        'status': 'Blocked' if blocked_value in ('YES', '1', 'TRUE') else 'Active',
+                        'status': display_student_status(r.get('child_blocked')),
                     })
                     parent['_child_ids'].add(child_key)
 
         results = list(results_by_parent.values())
         for parent in results:
             parent.pop('_child_ids', None)
-        return results
+        return {
+            'parents': results,
+            'total': total,
+            'page': page,
+            'pages': pages,
+            'per_page': per_page,
+        }
 
     def get_parent_info_and_siblings_by_phone(self, phone):
         cursor = self.connection.cursor()

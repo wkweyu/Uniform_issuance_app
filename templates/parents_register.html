@@ -22,6 +22,10 @@
         overflow: visible;
     }
 
+    .parents-table-scroll {
+        min-width: 0;
+    }
+
     .parents-table th {
         background-color: #f8fafc;
         color: #475569;
@@ -248,8 +252,9 @@
     }
 
     @media screen and (max-width: 800px) {
-        .parents-table-container {
+        .parents-table-scroll {
             overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
         }
 
         .parents-table {
@@ -310,16 +315,24 @@
             </div>
         </div>
         <div class="student-toolbar">
-            <button type="button" onclick="window.print()" class="student-btn student-btn--primary">
+            {% if print_all %}
+            <a href="{{ url_for('students.parents_list', q=q or None, start_date=start_date or None, end_date=end_date or None) }}"
+               class="student-btn student-btn--secondary">
+                <i class="fas fa-arrow-left" aria-hidden="true"></i> Back to Register
+            </a>
+            {% else %}
+            <a href="{{ url_for('students.parents_list', q=q or None, start_date=start_date or None, end_date=end_date or None, print_all=1) }}"
+               target="_blank" rel="noopener" class="student-btn student-btn--primary">
                 <i class="fas fa-print" aria-hidden="true"></i> Print Register
-            </button>
+            </a>
+            {% endif %}
         </div>
     </div>
 
     <!-- Search Toolbar & Filtering -->
     <div class="student-card print-hide mb-5">
-        <form method="GET" action="{{ url_for('students.parents_list') }}" class="student-card__body grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
-            <div class="relative flex-grow w-full lg:col-span-5">
+        <form method="GET" action="{{ url_for('students.parents_list') }}" class="student-card__body parents-register-filters grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            <div class="relative flex-grow w-full md:col-span-5">
                 <label class="block text-xs font-semibold text-gray-500 mb-1">Search Keyword</label>
                 <div class="relative">
                     <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
@@ -332,19 +345,19 @@
                 </div>
             </div>
 
-            <div class="w-full lg:col-span-2">
+            <div class="w-full md:col-span-2">
                 <label class="block text-xs font-semibold text-gray-500 mb-1">Registered From</label>
                 <input type="date" name="start_date" aria-label="Registration date from" value="{{ start_date or '' }}"
                        class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
             </div>
 
-            <div class="w-full lg:col-span-2">
+            <div class="w-full md:col-span-2">
                 <label class="block text-xs font-semibold text-gray-500 mb-1">Registered To</label>
                 <input type="date" name="end_date" aria-label="Registration date to" value="{{ end_date or '' }}"
                        class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
             </div>
 
-            <div class="student-toolbar w-full lg:col-span-3">
+            <div class="student-toolbar w-full md:col-span-3">
                 <button type="submit" class="student-btn student-btn--primary">
                     Filter
                 </button>
@@ -375,14 +388,14 @@
             </div>
             <div class="text-right text-xs text-gray-600">
                 <p class="font-bold text-gray-800">CONFIDENTIAL & PROPRIETARY</p>
-                <p class="mt-0.5">Total Records: {{ parents|length }}</p>
+                <p class="mt-0.5">Total Records: {{ total_records }}</p>
             </div>
         </div>
     </div>
 
     <!-- Table Container -->
     <div class="parents-table-container student-card">
-        <div>
+        <div class="parents-table-scroll" role="region" aria-label="Parents and guardians register table" tabindex="0">
             <table class="parents-table student-table w-full text-left border-collapse">
                 <caption class="sr-only">Parents and guardians register</caption>
                 <thead>
@@ -400,7 +413,7 @@
                 <tbody>
                     {% for p in parents %}
                     <tr>
-                        <td data-label="#" class="text-center font-medium text-gray-400 text-xs">{{ loop.index }}</td>
+                        <td data-label="#" class="text-center font-medium text-gray-400 text-xs">{{ ((page - 1) * page_size) + loop.index }}</td>
                         <td data-label="Parent / Guardian" class="font-bold text-gray-900">
                             {% if p.pName is none or p.pName in ('', '-') %}Not recorded{% else %}{{ p.pName }}{% endif %}
                         </td>
@@ -465,9 +478,34 @@
 
         <!-- Table Footer Summary -->
         <div class="print-hide px-4 py-3 bg-gray-50 border-t border-gray-200 text-xs text-gray-500 flex justify-between items-center">
-            <span>Showing {{ parents|length }} parent record(s)</span>
+            <span>
+                {% if parents %}
+                    Showing {{ ((page - 1) * page_size) + 1 }}–{{ ((page - 1) * page_size) + parents|length }} of {{ total_records }} parent record(s)
+                {% else %}
+                    Showing 0 of {{ total_records }} parent record(s)
+                {% endif %}
+            </span>
             <span>Sorted by date registered (Newest First)</span>
         </div>
     </div>
+
+    {% if not print_all and pages > 1 %}
+    <nav class="print-hide mt-4 flex items-center justify-between gap-3" aria-label="Parents register pages">
+        <a class="student-btn student-btn--secondary{% if page <= 1 %} opacity-50 pointer-events-none{% endif %}"
+           {% if page > 1 %}href="{{ url_for('students.parents_list', q=q or None, start_date=start_date or None, end_date=end_date or None, page=page - 1) }}"{% else %}aria-disabled="true"{% endif %}>
+            Previous
+        </a>
+        <span class="text-sm text-gray-600" aria-live="polite">Page {{ page }} of {{ pages }}</span>
+        <a class="student-btn student-btn--secondary{% if page >= pages %} opacity-50 pointer-events-none{% endif %}"
+           {% if page < pages %}href="{{ url_for('students.parents_list', q=q or None, start_date=start_date or None, end_date=end_date or None, page=page + 1) }}"{% else %}aria-disabled="true"{% endif %}>
+            Next
+        </a>
+    </nav>
+    {% endif %}
 </div>
+{% if print_all %}
+<script>
+    window.addEventListener('load', function () { window.print(); });
+</script>
+{% endif %}
 {% endblock %}

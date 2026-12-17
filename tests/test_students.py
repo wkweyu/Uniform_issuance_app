@@ -2,10 +2,12 @@
 from decimal import Decimal
 from datetime import date, datetime
 from pathlib import Path
+import sqlite3
 import pytest
 from blueprints.students.services import (
     StudentService,
     build_profile_activity_timeline,
+    display_student_status,
     format_admission_register_date,
     normalize_bulk_admission_row,
 )
@@ -17,6 +19,8 @@ from core.student_class_history import record_student_class_movement
     [
         (None, 'Not recorded'),
         ('', 'Not recorded'),
+        ('-', 'Not recorded'),
+        ('  -  ', 'Not recorded'),
         (date(2026, 2, 3), '03 Feb 2026'),
         (datetime(2026, 2, 3, 0, 0), '03 Feb 2026'),
         (datetime(2026, 2, 3, 11, 45), '03 Feb 2026, 11:45'),
@@ -27,6 +31,18 @@ from core.student_class_history import record_student_class_movement
 )
 def test_admission_register_date_format_preserves_meaningful_time(value, expected):
     assert format_admission_register_date(value) == expected
+
+
+@pytest.mark.parametrize(
+    ('value', 'expected'),
+    [
+        ('YES', 'Blocked'), (' yes ', 'Blocked'), ('1', 'Blocked'), ('TRUE', 'Blocked'),
+        ('NO', 'Active'), ('0', 'Active'), ('FALSE', 'Active'), (None, 'Active'), ('', 'Active'),
+        ('REVIEW', 'REVIEW'),
+    ],
+)
+def test_student_status_display_matches_existing_binary_status_semantics(value, expected):
+    assert display_student_status(value) == expected
 
 
 @pytest.mark.parametrize(
@@ -220,6 +236,10 @@ def test_student_profile_data_reads_are_school_scoped(method_name, args, fetch_m
     [
         ('NO', 'YES'),
         ('YES', 'NO'),
+        ('1', 'NO'),
+        ('TRUE', 'NO'),
+        ('0', 'YES'),
+        ('FALSE', 'YES'),
         (None, 'YES'),
         ('', 'YES'),
     ],
@@ -533,7 +553,7 @@ def test_admission_register_uses_complete_school_scoped_query_and_filters():
     normalized_query = ' '.join(query.lower().split())
     assert 's.school_id = %s' in normalized_query
     assert 's.date_adm' in normalized_query
-    assert "s.blocked = 'no'" in normalized_query
+    assert "upper(trim(coalesce(s.blocked, ''))) in ('no', '0', 'false', '')" in normalized_query
     assert normalized_query.count('limit') == 1
     assert 'limit 500' not in normalized_query
     assert normalized_query.endswith('s.admno asc')
@@ -553,6 +573,57 @@ def test_admission_register_uses_complete_school_scoped_query_and_filters():
         '2026-01-01',
         '2026-12-31',
     )
+
+
+def test_admission_register_page_bounds_screen_rows_and_clamps_page():
+    connection = RecordingConnection(responses=[
+        ('one', {'total': 51}),
+        ('all', [{'AdmNo': 'QA-051'}]),
+    ])
+    service = StudentService(connection, school_id=74)
+
+    result = service.get_admission_register_page(
+        query='Smith', class_filter='Grade 1 - Stream A', status_filter='ACTIVE',
+        start_date='2026-01-01', end_date='2026-12-31', page=99, per_page=25,
+    )
+
+    assert result == {
+        'students': [{'AdmNo': 'QA-051'}],
+        'total': 51, 'page': 3, 'per_page': 25, 'pages': 3,
+    }
+    count_query, count_params = connection.cursor_obj.executed[0]
+    page_query, page_params = connection.cursor_obj.executed[1]
+    assert 'count(distinct s.admno)' in count_query.lower()
+    assert 's.school_id = %s' in count_query
+    assert "upper(trim(coalesce(s.blocked, ''))) in ('no', '0', 'false', '')" in count_query.lower()
+    assert count_params == (
+        74, '%Smith%', '%Smith%', '%Smith%', '%Smith%', '%Smith%',
+        'Grade 1 - Stream A', '2026-01-01', '2026-12-31',
+    )
+    assert page_query.rstrip().lower().endswith('limit %s offset %s')
+    assert page_params == count_params + (25, 50)
+
+
+def test_admission_register_print_mode_returns_all_filtered_rows_without_screen_limit():
+    connection = RecordingConnection(responses=[
+        ('all', [{'AdmNo': 'QA-001'}, {'AdmNo': 'QA-051'}]),
+    ])
+    service = StudentService(connection, school_id=74)
+
+    result = service.get_admission_register_page(
+        query='Smith', status_filter='BLOCKED', page=2, per_page=50, print_all=True,
+    )
+
+    assert result == {
+        'students': [{'AdmNo': 'QA-001'}, {'AdmNo': 'QA-051'}],
+        'total': 2, 'page': None, 'per_page': None, 'pages': 1,
+    }
+    assert len(connection.cursor_obj.executed) == 1
+    query, params = connection.cursor_obj.executed[0]
+    assert 's.school_id = %s' in query
+    assert "upper(trim(coalesce(s.blocked, ''))) in ('yes', '1', 'true')" in query.lower()
+    assert not query.rstrip().lower().endswith('limit %s offset %s')
+    assert params == (74, '%Smith%', '%Smith%', '%Smith%', '%Smith%', '%Smith%')
 
 
 def test_student_directory_paginates_unique_school_scoped_filtered_results():
@@ -589,7 +660,7 @@ def test_student_directory_paginates_unique_school_scoped_filtered_results():
     page_query, page_params = connection.cursor_obj.executed[1]
     assert 'COUNT(DISTINCT s.AdmNo)' in count_query
     assert 's.school_id = %s' in count_query
-    assert "s.blocked = 'YES'" in count_query
+    assert "UPPER(TRIM(COALESCE(s.blocked, ''))) IN ('YES', '1', 'TRUE')" in count_query
     assert "UPPER(TRIM(COALESCE(s.Sex, ''))) IN (%s, %s)" in count_query
     assert "LOWER(TRIM(COALESCE(s.category, ''))) = LOWER(%s)" in count_query
     assert 'LOWER(COALESCE(' in count_query
@@ -598,7 +669,8 @@ def test_student_directory_paginates_unique_school_scoped_filtered_results():
     assert 'directory_year.year = %s' in count_query
     assert 'AND ca.academic_year_id = directory_year.id' in count_query
     assert 'AND ca.thisYear = directory_year.year' in count_query
-    assert 'directory_year.id IS NOT NULL' in count_query
+    assert '(modern_ca.id IS NOT NULL OR legacy_ca.allocationID IS NOT NULL)' in count_query
+    assert '(modern_ca.id IS NOT NULL OR legacy_ca.allocationID IS NOT NULL)' in page_query
     assert "COALESCE(p.pName, '') LIKE %s" in count_query
     assert "COALESCE(p.phone1, '') LIKE %s" in count_query
     assert 'c_current.display_name' in count_query
@@ -627,6 +699,83 @@ def test_student_directory_historical_class_options_include_school_year_archives
     assert params == (74, 2025, 2025, 2025)
 
 
+def test_student_directory_historical_year_executes_modern_and_legacy_allocations():
+    """Historical directory rows and archived class choices resolve by calendar year."""
+    class SQLiteCursorAdapter:
+        def __init__(self, cursor):
+            self.cursor = cursor
+
+        def execute(self, query, params=None):
+            self.cursor.execute(query.replace('%s', '?'), params or ())
+
+        def fetchone(self):
+            row = self.cursor.fetchone()
+            return dict(row) if row is not None else None
+
+        def fetchall(self):
+            return [dict(row) for row in self.cursor.fetchall()]
+
+    class SQLiteConnectionAdapter:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def cursor(self):
+            return SQLiteCursorAdapter(self.connection.cursor())
+
+    raw = sqlite3.connect(':memory:')
+    raw.row_factory = sqlite3.Row
+    raw.executescript("""
+        CREATE TABLE academic_years (id INTEGER, year INTEGER, school_id INTEGER);
+        CREATE TABLE studentinfo (
+            AdmNo TEXT, FName TEXT, MName TEXT, SName TEXT, Sex TEXT, blocked TEXT,
+            Date_Adm TEXT, school_id INTEGER, parentID INTEGER, category TEXT, route_id INTEGER
+        );
+        CREATE TABLE classes (
+            classID INTEGER, school_id INTEGER, display_name TEXT, class_name TEXT,
+            class_group TEXT, academic_year_id INTEGER, is_active BOOLEAN
+        );
+        CREATE TABLE class_allocation (
+            id INTEGER, student_id TEXT, class_id INTEGER, academic_year_id INTEGER,
+            school_id INTEGER, allocation_date TEXT, is_current BOOLEAN
+        );
+        CREATE TABLE classallocation (
+            allocationID INTEGER, AdmNo TEXT, classID INTEGER, thisYear INTEGER,
+            AllcDate TEXT, school_id INTEGER
+        );
+        CREATE TABLE transport_routes (id INTEGER, school_id INTEGER, name TEXT);
+        INSERT INTO academic_years VALUES (1, 2024, 74), (2, 2025, 74);
+        INSERT INTO classes VALUES
+            (10, 74, 'Grade 2 A', 'Grade 2 A', 'Grade 1-3', 1, 0),
+            (11, 74, 'Grade 3 B', 'Grade 3 B', 'Grade 1-3', 2, 1),
+            (12, 74, 'Grade 4 C', 'Grade 4 C', 'Grade 4-6', 2, 1),
+            (10, 75, 'Foreign Grade 2 A', 'Foreign Grade 2 A', 'Grade 1-3', 1, 0);
+        INSERT INTO studentinfo VALUES
+            ('MODERN-1', 'Ada', '', 'Lovelace', 'F', 'NO', '2020-01-01', 74, NULL, 'Day', NULL),
+            ('LEGACY-1', 'Grace', '', 'Hopper', 'F', 'NO', '2021-01-01', 74, NULL, 'Day', NULL),
+            ('CURRENT-ONLY', 'Katherine', '', 'Johnson', 'F', 'NO', '2022-01-01', 74, NULL, 'Day', NULL),
+            ('FOREIGN-1', 'Foreign', '', 'Learner', 'F', 'NO', '2020-01-01', 75, NULL, 'Day', NULL);
+        INSERT INTO class_allocation VALUES
+            (100, 'MODERN-1', 10, 1, 74, '2024-01-10', 0),
+            (101, 'MODERN-1', 11, 2, 74, '2025-01-10', 1),
+            (102, 'CURRENT-ONLY', 12, 2, 74, '2025-01-10', 1),
+            (103, 'FOREIGN-1', 10, 1, 75, '2024-01-10', 1);
+        INSERT INTO classallocation VALUES
+            (201, 'LEGACY-1', 10, 2024, '2024-01-15', 74),
+                (203, 'FOREIGN-1', 10, 2024, '2024-01-15', 75);
+    """)
+    service = StudentService(SQLiteConnectionAdapter(raw), school_id=74)
+
+    historical = service.get_students_list(academic_year_filter=2024, page=1, per_page=50)
+    archived_classes = service.get_classes(academic_year=2024)
+
+    assert historical['total'] == 2
+    assert [(row['AdmNo'], row['class_name']) for row in historical['students']] == [
+        ('MODERN-1', 'Grade 2 A'),
+        ('LEGACY-1', 'Grade 2 A'),
+    ], historical['students']
+    assert [row['display_name'] for row in archived_classes] == ['Grade 2 A']
+
+
 def test_student_directory_full_result_mode_preserves_filters_without_limit():
     connection = RecordingConnection(
         responses=[('one', {'total': 1200}), ('all', [{'AdmNo': 'QA-1'}])]
@@ -650,6 +799,8 @@ def test_parents_register_filters_dates_and_returns_linkable_student_details():
         responses=[
             ('one', {'Field': 'parentid'}),
             ('one', {'Field': 'regDate'}),
+            ('one', {'total': 1}),
+            ('all', [{'pid': 81}]),
             ('all', [
                 {
                     'pid': 81, 'pName': 'Jane Smith', 'phone1': '0700000000',
@@ -663,7 +814,7 @@ def test_parents_register_filters_dates_and_returns_linkable_student_details():
                     'nationalID': '12345', 'email': 'jane@example.test',
                     'hometown': 'Town', 'address': 'Town', 'regDate': '2026-01-02',
                     'child_admno': 'S-101', 'child_name': 'Sam Smith',
-                    'child_class': None, 'child_blocked': 'YES',
+                    'child_class': None, 'child_blocked': '1',
                 },
             ]),
         ]
@@ -676,11 +827,25 @@ def test_parents_register_filters_dates_and_returns_linkable_student_details():
         end_date='2026-12-31',
     )
 
-    assert len(parents) == 1
-    assert parents[0]['children'] == [
+    assert parents['total'] == 1
+    assert parents['page'] == 1
+    assert parents['pages'] == 1
+    assert len(parents['parents']) == 1
+    assert parents['parents'][0]['children'] == [
         {'admno': 'S-100', 'name': 'Alex Smith', 'class_name': 'Grade 4 A', 'status': 'Active'},
         {'admno': 'S-101', 'name': 'Sam Smith', 'class_name': None, 'status': 'Blocked'},
     ]
+    count_query, count_params = connection.cursor_obj.executed[2]
+    assert 'count(*) as total from parentinfo p' in count_query.lower()
+    assert 'exists (' in count_query.lower()
+    assert 'search_s.school_id = p.school_id' in count_query.lower()
+    assert count_params == (
+        74, '%Smith%', '%Smith%', '%Smith%', '%Smith%', '%Smith%',
+        '2026-01-01', '2026-12-31',
+    )
+    page_query, page_params = connection.cursor_obj.executed[3]
+    assert 'limit %s offset %s' in page_query.lower()
+    assert page_params[-2:] == (50, 0)
     query, params = connection.cursor_obj.executed[-1]
     assert 'p.school_id = %s' in query
     assert 's.parentID = p.parentid' in query
@@ -694,7 +859,68 @@ def test_parents_register_filters_dates_and_returns_linkable_student_details():
         '%Smith%', '%Smith%', '%Smith%', '%Smith%', '%Smith%',
         '2026-01-01',
         '2026-12-31',
+        81,
     )
+
+
+def test_parents_register_page_bounds_parent_rows_and_reports_pagination():
+    connection = RecordingConnection(responses=[
+        ('one', {'Field': 'parentid'}),
+        ('one', {'Field': 'regDate'}),
+        ('one', {'total': 121}),
+        ('all', [{'pid': 81}]),
+        ('all', [{
+            'pid': 81, 'pName': 'Guardian', 'phone1': '0700000000',
+            'nationalID': '12345', 'email': None, 'hometown': None,
+            'address': None, 'regDate': '2026-01-02', 'child_admno': 'S-100',
+            'child_name': 'Alex Smith', 'child_class': 'Grade 4 A', 'child_blocked': 'NO',
+        }]),
+    ])
+    service = StudentService(connection, school_id=74)
+
+    result = service.get_parents_register(query='Smith', page=2, per_page=50)
+
+    assert result['total'] == 121
+    assert result['page'] == 2
+    assert result['pages'] == 3
+    assert result['per_page'] == 50
+    assert len(result['parents']) == 1
+    page_query, page_params = connection.cursor_obj.executed[3]
+    assert 'p.school_id = %s' in page_query
+    assert 'exists (' in page_query.lower()
+    assert 'limit %s offset %s' in page_query.lower()
+    assert page_params[-2:] == (50, 50)
+    assert len(connection.cursor_obj.executed) == 5  # two schema checks, count, page IDs, page details
+    detail_query, detail_params = connection.cursor_obj.executed[4]
+    assert 'p.parentid in (%s)' in detail_query.lower()
+    assert detail_params[-1] == 81
+
+
+def test_parents_register_explicit_print_mode_returns_all_filtered_guardians():
+    connection = RecordingConnection(responses=[
+        ('one', {'Field': 'parentid'}),
+        ('one', {'Field': 'regDate'}),
+        ('one', {'total': 2}),
+        ('all', [
+            {'pid': 81, 'pName': 'Guardian One', 'phone1': None, 'nationalID': None,
+             'email': None, 'hometown': None, 'address': None, 'regDate': '2026-01-02',
+             'child_admno': None, 'child_name': None, 'child_class': None, 'child_blocked': None},
+            {'pid': 82, 'pName': 'Guardian Two', 'phone1': None, 'nationalID': None,
+             'email': None, 'hometown': None, 'address': None, 'regDate': '2026-01-01',
+             'child_admno': None, 'child_name': None, 'child_class': None, 'child_blocked': None},
+        ]),
+    ])
+    service = StudentService(connection, school_id=74)
+
+    result = service.get_parents_register(per_page=None)
+
+    assert result['total'] == 2
+    assert result['page'] is None
+    assert result['per_page'] is None
+    assert [parent['id'] for parent in result['parents']] == [81, 82]
+    assert len(connection.cursor_obj.executed) == 4
+    detail_query, _params = connection.cursor_obj.executed[-1]
+    assert 'limit %s offset %s' not in detail_query.lower()
 
 
 def test_student_mobile_card_layout_is_limited_to_screen_media():
@@ -706,11 +932,44 @@ def test_student_mobile_card_layout_is_limited_to_screen_media():
     assert '@media (max-width: 800px)' not in shared_css
     assert '@media screen and (max-width: 800px)' in parents_template
     assert '@media (max-width: 800px)' not in parents_template
+    assert '.student-page-header > div:first-child {\n        width: 100%;\n        min-width: 0;\n        flex-direction: column;\n        align-items: flex-start;' in shared_css
+    assert 'overflow-wrap: anywhere;' in shared_css
+
+
+def test_student_register_tables_have_bounded_keyboard_scroll_regions_on_mobile():
+    repo_root = Path(__file__).resolve().parents[1]
+    shared_css = (repo_root / 'static' / 'css' / 'student-erp.css').read_text(encoding='utf-8')
+    parents_template = (repo_root / 'templates' / 'parents_register.html').read_text(encoding='utf-8')
+    admission_template = (repo_root / 'templates' / 'admission_book.html').read_text(encoding='utf-8')
+
+    for template, label in (
+        (parents_template, 'Parents and guardians register table'),
+        (admission_template, 'Admission register table'),
+    ):
+        assert 'role="region"' in template
+        assert f'aria-label="{label}"' in template
+        assert 'tabindex="0"' in template
+
+    assert '.student-module .parents-table-scroll,' in shared_css
+    assert '.student-module .admission-table-scroll {' in shared_css
+    assert '@media screen and (max-width: 800px)' in admission_template
+    assert '.student-module .admission-table {\n            display: table !important;' in admission_template
+    assert '.student-module .admission-table tbody tr.student-row {' in admission_template
+    assert 'display: table-row !important;' in admission_template
+    assert 'max-width: 100%;' in shared_css
+    assert 'overscroll-behavior-inline: contain;' in shared_css
+    assert 'outline: 3px solid var(--student-color-primary);' in shared_css
 
 
 def test_parent_register_print_columns_use_content_weighted_widths():
     repo_root = Path(__file__).resolve().parents[1]
     parents_template = (repo_root / 'templates' / 'parents_register.html').read_text(encoding='utf-8')
+    shared_css = (repo_root / 'static' / 'css' / 'student-erp.css').read_text(encoding='utf-8')
+
+    assert 'grid-cols-1 md:grid-cols-12' in parents_template
+    assert 'md:col-span-5' in parents_template
+    assert 'md:col-span-3' in parents_template
+    assert '.parents-register-filters > *' in shared_css
 
     for column, width in enumerate((4, 14, 12, 8, 17, 10, 10, 25), start=1):
         selector = f'.student-module .parents-table th:nth-child({column})'

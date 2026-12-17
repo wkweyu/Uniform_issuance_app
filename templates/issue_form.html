@@ -3,9 +3,33 @@
 {% block content %}
 <div class="max-w-4xl mx-auto">
   <h2 class="text-2xl font-bold mb-6 text-gray-800">
-    Issuing Uniform for {{ student_name }} ({{ class_name }})
+    {% if student %}
+      Issuing Uniform for {{ student_name or ('Student ' ~ admno) }}{% if class_name %} ({{ class_name }}){% endif %}
+    {% else %}
+      Uniform Issuance
+    {% endif %}
   </h2>
 
+  {% if issuance_error %}
+  <div role="alert" class="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
+    {{ issuance_error }}
+    {% if show_price_manager_link and session.get('is_admin') %}
+    <a href="{{ url_for('inventory.manage_uniform_items') }}"
+       class="ml-2 inline-flex min-h-11 items-center rounded-md border border-amber-500 px-3 py-2 font-semibold text-amber-900 underline underline-offset-2 hover:bg-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700">
+      Manage uniform prices
+    </a>
+    {% endif %}
+  </div>
+  <form method="GET" action="{{ url_for('inventory.issue_uniform') }}" class="flex flex-col gap-3 sm:flex-row">
+    <label for="issuanceAdmNo" class="sr-only">Student admission number</label>
+    <input id="issuanceAdmNo" type="text" name="admno" value="{{ admno }}" required
+      placeholder="Enter student admission number"
+      class="min-w-0 flex-1 rounded-md border border-gray-300 px-4 py-3">
+    <button type="submit" class="rounded-md bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700">
+      Load Student Items
+    </button>
+  </form>
+  {% else %}
   <form id="issuanceForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="admno" value="{{ admno }}">
@@ -41,6 +65,7 @@
             <td class="text-right p-2">
               <input type="number"
                 name="quantity_{{ item.item_name }}"
+                data-item-id="{{ item.item_id or '' }}"
                 data-item-name="{{ item.item_name }}"
                 data-price="{{ '%.2f'|format(item.price) }}"
                 data-stock="{{ item.stock|int }}"
@@ -67,7 +92,6 @@
       </button>
     </div>
   </form>
-</div>
 
 <!-- Confirmation Modal -->
 <div id="confirmModal"
@@ -154,6 +178,7 @@ function submitIssuance() {
     if (quantity > 0) {
       const totalCell = input.closest('tr').querySelector('.total-cell');
       items.push({
+        item_id: input.dataset.itemId || null,
         item_name: input.dataset.itemName,
         price: input.dataset.price,
         quantity: quantity,
@@ -171,7 +196,7 @@ function submitIssuance() {
     items: items
   };
 
-  fetch("{{ url_for('submit_issuance') }}", {
+  fetch("{{ url_for('inventory.submit_issuance') }}", {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -195,5 +220,7 @@ function submitIssuance() {
     });
 }
 </script>
+  {% endif %}
+</div>
 
 {% endblock %}

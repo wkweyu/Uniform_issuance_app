@@ -194,25 +194,36 @@ def create_class():
 @admin_required
 def promote_students():
     connection = get_db_connection()
-    service = ClassManagementService(connection)
-    if request.method == 'POST':
-        try:
-            result = service.promote_students(
-                old_class_id=_required_int(request.form.get('old_class_id'), 'old_class_id'),
-                new_class_id=_required_int(request.form.get('new_class_id'), 'new_class_id'),
-                promoted_by=session.get('userNo'),
-                notes=request.form.get('notes', '')
-            )
-            flash(result['message'], 'success')
-            return redirect(url_for('classes.manage_classes'))
-        except (ValueError, ValidationError, PromotionError) as e:
-            flash(f'Promotion failed: {str(e)}', 'error')
-        except Exception as e:
-            flash(f'Promotion failed: {str(e)}', 'error')
+    try:
+        service = ClassManagementService(connection)
+        if request.method == 'POST':
+            try:
+                promotion_scope = request.form.get('promotion_scope')
+                if promotion_scope not in (None, 'all', 'selected'):
+                    raise ValueError('Choose whether to promote the entire source class or selected students.')
+                result = service.promote_students(
+                    old_class_id=_required_int(request.form.get('old_class_id'), 'old_class_id'),
+                    new_class_id=_required_int(request.form.get('new_class_id'), 'new_class_id'),
+                    promoted_by=session.get('userNo'),
+                    notes=request.form.get('notes', ''),
+                    student_ids=(
+                        request.form.getlist('student_ids')
+                        if promotion_scope == 'selected'
+                        else None
+                    ),
+                    progression_type=request.form.get('progression_type', 'PROMOTION'),
+                )
+                flash(result['message'], 'success')
+                return redirect(url_for('classes.manage_classes'))
+            except (ValueError, ValidationError, PromotionError) as e:
+                flash(f'Promotion failed: {str(e)}', 'error')
+            except Exception as e:
+                flash(f'Promotion failed: {str(e)}', 'error')
 
-    years = service.get_all_academic_years()
-    connection.close()
-    return render_template('promote_students.html', years=years)
+        years = service.get_all_academic_years()
+        return render_template('promote_students.html', years=years)
+    finally:
+        connection.close()
 
 @classes_bp.route('/admin/manage_streams', methods=['GET', 'POST'])
 @login_required
@@ -470,5 +481,27 @@ def get_classes_by_year():
     service = ClassManagementService(connection)
     try:
         return jsonify({'success': True, 'classes': service.get_classes_by_year(year_id)})
+    finally:
+        connection.close()
+
+@classes_bp.route('/admin/get-students-by-class', methods=['GET'])
+@login_required
+@admin_required
+def get_students_by_class():
+    class_id = request.args.get('class_id')
+    if not class_id:
+        return jsonify({'success': False, 'error': 'class_id required'}), 400
+    try:
+        class_id = _required_int(class_id, 'class_id')
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+
+    connection = get_db_connection()
+    service = ClassManagementService(connection)
+    try:
+        students = service.get_current_students_in_class(class_id)
+        return jsonify({'success': True, 'students': students})
+    except ValidationError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 404
     finally:
         connection.close()

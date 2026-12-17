@@ -1,4 +1,5 @@
 from datetime import date
+import sqlite3
 
 import pytest
 
@@ -173,3 +174,67 @@ def test_student_attendance_counts_and_recent_rows_are_school_scoped_and_date_fi
     assert 'group by a.status' in summary_query.lower()
     assert 'order by a.attendance_date desc, a.id desc' in history_query.lower()
     assert 'limit %s' in history_query.lower()
+
+
+def test_student_profile_attendance_matches_selected_students_report_contribution():
+    class SQLiteCursor:
+        def __init__(self, cursor):
+            self.cursor = cursor
+
+        def execute(self, query, params=None):
+            return self.cursor.execute(query.replace('%s', '?'), params or ())
+
+        def fetchone(self):
+            row = self.cursor.fetchone()
+            return dict(row) if row is not None else None
+
+        def fetchall(self):
+            return [dict(row) for row in self.cursor.fetchall()]
+
+    class SQLiteConnection:
+        def __init__(self):
+            self.db = sqlite3.connect(':memory:')
+            self.db.row_factory = sqlite3.Row
+
+        def cursor(self):
+            return SQLiteCursor(self.db.cursor())
+
+    connection = SQLiteConnection()
+    connection.db.executescript(
+        """
+        CREATE TABLE student_attendance (
+            id INTEGER PRIMARY KEY,
+            school_id INTEGER,
+            class_id INTEGER,
+            student_id INTEGER,
+            attendance_date TEXT,
+            status TEXT,
+            remarks TEXT
+        );
+        CREATE TABLE studentinfo (AdmNo INTEGER, school_id INTEGER);
+        CREATE TABLE classes (classID INTEGER, school_id INTEGER, display_name TEXT);
+        INSERT INTO studentinfo VALUES (1001, 44), (1001, 45), (1002, 44);
+        INSERT INTO classes VALUES (5, 44, 'Grade 4 A'), (5, 45, 'Other School');
+        INSERT INTO student_attendance VALUES
+            (1, 44, 5, 1001, '2026-04-01', 'present', ''),
+            (2, 44, 5, 1001, '2026-04-03', 'absent', 'Sick'),
+            (3, 44, 5, 1001, '2026-04-04', 'late', 'Outside selected range'),
+            (4, 45, 5, 1001, '2026-04-02', 'absent', 'Other school'),
+            (5, 44, 5, 1002, '2026-04-01', 'present', 'Another learner');
+        """
+    )
+    service = AttendanceService(connection, school_id=44)
+
+    report = service.get_attendance_summary('2026-04-01', '2026-04-03', class_id=5)
+    profile = service.get_student_attendance(
+        1001, start_date='2026-04-01', end_date='2026-04-03', limit=30
+    )
+
+    report_counts = {}
+    for row in report:
+        report_counts[row['status']] = report_counts.get(row['status'], 0) + row['total_students']
+
+    assert report_counts == {'present': 2, 'absent': 1}
+    assert profile['counts'] == {'present': 1, 'absent': 1, 'late': 0, 'excused': 0}
+    assert profile['total_records'] == 2
+    assert [row['id'] for row in profile['records']] == [2, 1]

@@ -6,6 +6,7 @@ from blueprints.students.services import (
     StudentService,
     STUDENT_DATA_QUALITY_ISSUES,
     build_profile_activity_timeline,
+    display_student_status,
     format_admission_register_date,
     normalize_bulk_admission_row,
 )
@@ -154,7 +155,11 @@ def admit_student():
     fees_service = FeesService(connection, school_id=service.school_id)
     student_groups = fees_service.get_student_groups(active_only=True)
     connection.close()
-    return render_template('student.html', classes=classes, routes=routes, student_groups=student_groups)
+    form_data = request.form if request.method == 'POST' else {}
+    return render_template(
+        'student.html', classes=classes, routes=routes,
+        student_groups=student_groups, form_data=form_data,
+    )
 
 @students_bp.route('/admit/bulk', methods=['GET', 'POST'])
 @admin_required
@@ -395,7 +400,11 @@ def edit_student(admno):
     current_class_id = class_info['classID'] if class_info else None
     classes = service.get_classes()
     connection.close()
-    return render_template('edit_student.html', student=student, classes=classes, current_class_id=current_class_id)
+    form_data = request.form if request.method == 'POST' else {}
+    return render_template(
+        'edit_student.html', student=student, classes=classes,
+        current_class_id=current_class_id, form_data=form_data,
+    )
 
 @students_bp.route('/students')
 @login_required
@@ -414,6 +423,16 @@ def students_list():
     category_filter = category_options.get(requested_category, '')
     start_date = request.args.get('start_date', '').strip()
     end_date = request.args.get('end_date', '').strip()
+    try:
+        if start_date:
+            start_date = datetime.strptime(start_date, '%Y-%m-%d').date().isoformat()
+        if end_date:
+            end_date = datetime.strptime(end_date, '%Y-%m-%d').date().isoformat()
+        if start_date and end_date and start_date > end_date:
+            raise ValueError('start date is after end date')
+    except ValueError:
+        flash('Enter a valid admission date range; the start date must be on or before the end date.', 'error')
+        start_date = end_date = ''
     requested_academic_year = request.args.get('academic_year', '').strip()
     print_all = request.args.get('print_all') == '1'
     try:
@@ -468,6 +487,7 @@ def students_list():
         pages=directory_result['pages'],
         page_size=directory_result['per_page'] or 50,
         print_all=print_all,
+        display_student_status=display_student_status,
     )
 
 @students_bp.route('/students/data-quality')
@@ -503,6 +523,7 @@ def student_data_quality():
         query=query,
         issue_filter=result['issue_filter'],
         issue_options=STUDENT_DATA_QUALITY_ISSUES,
+        display_student_status=display_student_status,
     )
 
 @students_bp.route('/students/admission-book')
@@ -515,6 +536,15 @@ def admission_book():
     status_filter = request.args.get('status', '').strip().upper()
     start_date = request.args.get('start_date', '').strip()
     end_date = request.args.get('end_date', '').strip()
+    print_all = request.args.get('print_all') == '1'
+    page = request.args.get('page', '1')
+    page_sizes = [25, 50, 100, 200]
+    try:
+        per_page = int(request.args.get('per_page', '50'))
+    except (TypeError, ValueError):
+        per_page = 50
+    if per_page not in page_sizes:
+        per_page = 50
     valid_statuses = {'', 'ACTIVE', 'BLOCKED'}
     if status_filter not in valid_statuses:
         status_filter = ''
@@ -528,35 +558,48 @@ def admission_book():
             flash('Admission date range is invalid: the start date is after the end date.', 'error')
             start_date = end_date = ''
         classes = service.get_admission_register_classes()
-        students = service.get_admission_register(
+        result = service.get_admission_register_page(
             query=q or None,
             class_filter=class_filter or None,
             status_filter=status_filter or None,
             start_date=start_date or None,
-            end_date=end_date or None
+            end_date=end_date or None,
+            page=page,
+            per_page=per_page,
+            print_all=print_all,
         )
     except ValueError:
         flash('Enter valid admission dates to filter the register.', 'error')
         start_date = end_date = ''
         classes = service.get_admission_register_classes()
-        students = service.get_admission_register(
+        result = service.get_admission_register_page(
             query=q or None,
             class_filter=class_filter or None,
-            status_filter=status_filter or None
+            status_filter=status_filter or None,
+            page=page,
+            per_page=per_page,
+            print_all=print_all,
         )
     finally:
         connection.close()
 
     return render_template(
         'admission_book.html',
-        students=students,
+        students=result['students'],
+        total_records=result['total'],
+        page=result['page'] or 1,
+        pages=result['pages'],
+        page_size=result['per_page'] or 50,
+        print_all=print_all,
         classes=classes,
         q=q,
         class_filter=class_filter,
         status_filter=status_filter,
         start_date=start_date,
         end_date=end_date,
+        page_sizes=page_sizes,
         now=datetime.now(),
+        display_student_status=display_student_status,
         format_admission_register_date=format_admission_register_date,
     )
 
@@ -564,22 +607,47 @@ def admission_book():
 @login_required
 def parents_list():
     connection = get_db_connection()
-    service = StudentService(connection)
-    q = request.args.get('q', '').strip()
-    start_date = request.args.get('start_date', '').strip() or None
-    end_date = request.args.get('end_date', '').strip() or None
-    parents = service.get_parents_register(
-        query=q if q else None,
-        start_date=start_date,
-        end_date=end_date
-    )
-    connection.close()
+    try:
+        service = StudentService(connection)
+        q = request.args.get('q', '').strip()
+        start_date = request.args.get('start_date', '').strip()
+        end_date = request.args.get('end_date', '').strip()
+        print_all = request.args.get('print_all') == '1'
+        try:
+            page = max(1, int(request.args.get('page', '1')))
+        except (TypeError, ValueError):
+            page = 1
+
+        try:
+            start_date = date.fromisoformat(start_date).isoformat() if start_date else ''
+            end_date = date.fromisoformat(end_date).isoformat() if end_date else ''
+            if start_date and end_date and start_date > end_date:
+                raise ValueError('start date is after end date')
+        except ValueError:
+            flash('Enter a valid registration date range for the Parents Register.', 'error')
+            start_date = end_date = ''
+
+        result = service.get_parents_register(
+            query=q or None,
+            start_date=start_date or None,
+            end_date=end_date or None,
+            page=None if print_all else page,
+            per_page=None if print_all else 50,
+        )
+    finally:
+        connection.close()
     return render_template(
         'parents_register.html',
-        parents=parents,
+        parents=result['parents'],
+        total_records=result['total'],
+        page=result['page'] or 1,
+        pages=result['pages'],
+        page_size=result['per_page'] or 50,
+        print_all=print_all,
         q=q,
-        start_date=start_date or '',
-        end_date=end_date or ''
+        start_date=start_date,
+        end_date=end_date,
+        now=datetime.now(),
     )
 
 @students_bp.route('/student/<admno>')
@@ -737,7 +805,10 @@ def student_profile(admno):
                           can_edit_student=can_edit_student,
                           can_view_attendance=can_view_attendance,
                           can_manage_student_status=can_manage_student_status,
-                          status_history=status_history)
+                          status_history=status_history,
+                          format_profile_date=format_admission_register_date,
+                          display_student_status=display_student_status,
+                          now=datetime.now())
 
 @students_bp.route('/api/detect-siblings')
 @login_required

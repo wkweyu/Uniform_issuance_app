@@ -163,7 +163,7 @@
 
                 <!-- Class Filter -->
                 <div class="md:col-span-3">
-                    <select name="class_filter" id="classFilter" aria-label="Filter by class or stream" onchange="this.form.submit()" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
+                    <select name="class_filter" id="classFilter" aria-label="Filter by class or stream" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Classes / Streams</option>
                         {% if classes %}
                             {% for c in classes %}
@@ -176,7 +176,7 @@
 
                 <!-- Status Filter -->
                 <div class="md:col-span-2">
-                    <select name="status" aria-label="Filter by student status" onchange="this.form.submit()" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
+                    <select name="status" aria-label="Filter by student status" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Statuses</option>
                         <option value="Active" {% if status_filter == 'Active' %}selected{% endif %}>Active</option>
                         <option value="Blocked" {% if status_filter == 'Blocked' %}selected{% endif %}>Blocked</option>
@@ -185,7 +185,7 @@
 
                 <!-- Transport Route Filter -->
                 <div class="md:col-span-2">
-                    <select name="route_id" aria-label="Filter by transport route" onchange="this.form.submit()" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
+                    <select name="route_id" aria-label="Filter by transport route" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Routes</option>
                         {% if routes %}
                             {% for r in routes %}
@@ -206,7 +206,7 @@
                 </div>
 
                 <div class="md:col-span-2">
-                    <select name="gender" aria-label="Filter by gender" onchange="this.form.submit()" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
+                    <select name="gender" aria-label="Filter by gender" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Genders</option>
                         <option value="M" {% if gender_filter == 'M' %}selected{% endif %}>Male</option>
                         <option value="F" {% if gender_filter == 'F' %}selected{% endif %}>Female</option>
@@ -214,7 +214,7 @@
                 </div>
 
                 <div class="md:col-span-2">
-                    <select name="category" aria-label="Filter by student category" onchange="this.form.submit()" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
+                    <select name="category" aria-label="Filter by student category" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Categories</option>
                         <option value="Day" {% if category_filter == 'Day' %}selected{% endif %}>Day Scholar</option>
                         <option value="Boarding" {% if category_filter == 'Boarding' %}selected{% endif %}>Boarding</option>
@@ -223,7 +223,7 @@
                 </div>
 
                 <div class="md:col-span-2">
-                    <select name="academic_year" aria-label="Filter by academic year placement" onchange="this.form.submit()" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
+                    <select name="academic_year" aria-label="Filter by academic year placement" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">Current Placement</option>
                         {% for academic_year in academic_year_options %}
                         <option value="{{ academic_year.year }}" {% if academic_year_filter == academic_year.year|int %}selected{% endif %}>
@@ -318,15 +318,20 @@
                         {{ display_student_date(s.Date_Adm) }}
                     </td>
                     <td data-label="Status" class="px-4 py-3.5 text-center">
-                        {% if s.blocked == 'YES' or s.Status == 'YES' %}
+                        {% set displayed_student_status = display_student_status(s.Status if s.Status is defined else s.blocked) %}
+                        {% if displayed_student_status == 'Blocked' %}
                             <span class="student-badge student-badge--danger print:text-black">
                                 <span class="w-1.5 h-1.5 rounded-full bg-red-500 mr-1.5 print-hide"></span>
-                                Blocked
+                                {{ displayed_student_status }}
                             </span>
-                        {% else %}
+                        {% elif displayed_student_status == 'Active' %}
                             <span class="student-badge student-badge--success print:text-black">
                                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5 print-hide"></span>
-                                Active
+                                {{ displayed_student_status }}
+                            </span>
+                        {% else %}
+                            <span class="student-badge student-badge--neutral print:text-black">
+                                {{ displayed_student_status }}
                             </span>
                         {% endif %}
                     </td>
@@ -392,7 +397,7 @@
     <!-- Floating Bulk Actions Toolbar -->
     <div id="bulkActionToolbar" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-5 py-3 z-50 hidden items-center space-x-4 border border-gray-700 rounded-xl shadow-lg" role="region" aria-label="Selected student actions">
         <div class="flex items-center space-x-2">
-            <span class="bg-blue-600 text-white font-bold text-xs px-2.5 py-1 rounded-full" id="selectedCount">0</span>
+            <span class="bg-blue-600 text-white font-bold text-xs px-2.5 py-1 rounded-full" id="selectedCount" aria-live="polite" aria-atomic="true">0</span>
             <span class="text-sm font-medium">Students Selected</span>
         </div>
         <div class="h-4 w-px bg-gray-700"></div>
@@ -419,11 +424,19 @@
     }
 
     function updateBulkToolbar() {
-        const selected = document.querySelectorAll('.student-select:checked');
+        const checkboxes = Array.from(document.querySelectorAll('.student-select'));
+        const visibleCheckboxes = checkboxes.filter(cb => cb.closest('tr').style.display !== 'none');
+        const selected = checkboxes.filter(cb => cb.checked);
+        const selectedVisible = visibleCheckboxes.filter(cb => cb.checked).length;
+        const master = document.getElementById('selectAll');
         const toolbar = document.getElementById('bulkActionToolbar');
         const countSpan = document.getElementById('selectedCount');
 
         countSpan.textContent = selected.length;
+        if (master) {
+            master.checked = visibleCheckboxes.length > 0 && selectedVisible === visibleCheckboxes.length;
+            master.indeterminate = selectedVisible > 0 && selectedVisible < visibleCheckboxes.length;
+        }
         if (selected.length > 0) {
             toolbar.classList.remove('hidden');
             toolbar.classList.add('flex');
@@ -436,7 +449,9 @@
     function clearSelection() {
         const checkboxes = document.querySelectorAll('.student-select');
         checkboxes.forEach(cb => cb.checked = false);
-        document.getElementById('selectAll').checked = false;
+        const master = document.getElementById('selectAll');
+        master.checked = false;
+        master.indeterminate = false;
         updateBulkToolbar();
     }
 

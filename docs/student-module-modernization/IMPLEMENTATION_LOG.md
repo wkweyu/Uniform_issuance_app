@@ -443,7 +443,375 @@ For each PR record: date, PR/commit, files changed, page(s), authorization bound
 
 ## 2026-12-17 - Reconcile uniform issuance screenshot with branch state
 
-- The new `/issue_uniform?admno=362` screenshot still shows the generic `Item not found for the active school.` alert. That exact stock-lookup message is present in the deployed Render revision identified earlier as `0af040e`; it is not the missing-stock message in the current feature-branch source.
+- The `/issue_uniform?admno=362` screenshot shows the `Item not found for the active school.` alert. The current workspace contains that exact literal in the uniform deletion guard, not the issuance handler. A read-only GitHub source fetch at the Render-reported commit `0af040e` confirms its issuance validator does perform the same-school stock lookup by submitted item name and raises that exact message. This identifies the historical revision's behavior but does not independently verify the current live Render revision, request payload or production row mismatch.
 - Application change commit: `0175a80` (`Modernize student workflows and integrations`). At that point it was one commit ahead of `origin/fix/student-profile-tabs`; a separate release-state documentation commit now leaves the local branch two commits ahead. The application change includes the selected-student issuance link, a same-school catalog/stock join, disabled controls for missing or zero stock, item-specific server validation, and the existing fee posting transaction. Neither commit has been pushed or deployed.
-- The screenshot does not establish which row was submitted; some inputs are obscured by the alert, and displayed stock alone does not prove which payload item reached the server. If a stock-positive item still fails after this revision is deployed, capture the submitted item name and inspect that item's `uniform_prices` and `item_stock` rows for the active school before retrying.
-- Focused automated form/service coverage and the latest broad **629-test** regression remain the evidence for local behavior. Live item-level database state, fee/account exactly-once reconciliation, and browser confirmation remain open. No production database was queried or changed.
+- The screenshot does not establish which row was submitted; some inputs are obscured by the alert, and displayed stock alone does not prove which payload item reached the server. The local stable-ID change avoids depending on a client-provided name for stock ownership. If a stock-positive item still fails after this revision is deployed, inspect that submitted ID and its same-school `uniform_prices` and `item_stock` rows before retrying.
+- At that point, focused automated form/service coverage and the broad **629-test** regression were the available evidence for local behavior. Live item-level database state, fee/account exactly-once reconciliation, and browser confirmation remain open. No production database was queried or changed.
+
+## 2026-12-17 - Submit uniform issuance by stable inventory ID
+
+- Follow-up review of the production error found the deployed validator uses the submitted item name to find the stock row, while the displayed catalog and stock are assembled separately. A text-name mismatch can therefore reject a row even when the page displayed stock.
+- The issuance form now sends the selected `item_stock.item_id`. The service validates that ID within the active school, locks the stock row, and uses its database-owned item name for catalog-price validation, stock movement and receipt creation. The previous exact-name path remains for older in-app clients.
+- No route, database schema, billing formula, receipt reference, permission or endpoint change. The existing transaction still owns stock, receipt and fee posting.
+- Focused regression coverage verifies canonical item-name resolution from a same-school ID, rejection of a foreign-school ID, continued exact-name compatibility for older clients, and the rendered form payload. The production screenshot remains evidence of the older deployed behavior; live submitted payload, inventory rows and financial reconciliation remain unverified. This worktree edit is not deployed.
+
+## 2026-12-17 - Revalidate uniform issuance against production error
+
+- Re-fetched `blueprints/inventory/services.py` from GitHub at the Render-reported commit `0af040e`: its `_assert_item_belongs_to_school(item_name)` uses a name-based same-school lookup and raises the exact alert shown in the screenshot. The current GitHub default branch `main` still contains that name-only path. The current live Render revision was not queried.
+- Re-ran current-worktree focused uniform issuance service, profile handoff, CSRF and submit-route checks: **16 passed, 471 deselected**. The worktree sends `item_stock.item_id`; the service locks and validates that ID within the active school and resolves the canonical database name for pricing and transaction processing.
+- No application files or production data were changed in this verification step. The fix remains local and uncommitted; production stock rows, account reconciliation and post-deployment browser behavior remain unverified.
+
+## 2026-12-17 - Verify register filter reset links
+
+- Reviewed the Admission Book and Parents Register filter forms. Each already exposes a clear/reset link only when filters are active, targeting its existing unfiltered register URL.
+- Added a rendered-route assertion for the Parents Reset link; the Admission Book route test already asserts its Clear link. Updated the preservation checklist to record both behaviors.
+- Focused Admission Book and Parents Register route/render checks passed **2 tests**. No route, filter name, service behavior or business logic changed.
+
+## 2026-12-17 - Correct Parents Register filter grid sizing
+
+- The sanitized desktop screenshot showed the keyword field collapsed to a few characters because the template used `lg:col-span-5` and `lg:col-span-3`, utilities absent from the bundled Tailwind build.
+- Replaced these with the available `md` grid utilities and constrained filter children to their grid tracks. Long page descriptions now wrap on narrow screens. Routes, filter parameters and query behavior are unchanged.
+- Refreshed the Parents Register captures from sanitized local template data. The 1366px view now shows a full-width keyword field and usable date controls. The local browser's CSS viewport did not consistently match the named physical output size, so tablet/mobile breakpoint behavior remains open. Follow-up selected regression checks passed **7 tests** across the stable-ID issuance path and Admission/Parents register behavior; those checks do not exercise responsive browser interactions.
+
+## 2026-12-17 - Extend Classes promotion to selected learners
+
+- The verified Phase 2 gap was that `/admin/classes/promote` could only promote every currently allocated student in the source class. Extended its existing Classes-owned service and page with whole-class or selected-student scope; the default whole-class path is preserved.
+- The admin-only roster endpoint returns alphanumeric Admission Numbers and names for current learners in an active school class. The service deduplicates submitted IDs, locks current source allocations, rejects stale/out-of-class selections and destination-year conflicts, then reuses the existing configured-subject enrollment, allocation links, promotion log, and all-or-nothing transaction. No schema, billing, identity or status change.
+- Added tests for selected single-student promotion, alphanumeric IDs, duplicate selection normalization, stale/empty/malformed selection rejection, tenant-scoped roster reads, non-admin denial, and preserving the existing whole-class path. Focused run: **16 passed**. Authenticated browser operation and populated-MariaDB concurrency checks remain pending.
+- A before/after screenshot attempt using local Edge headless was blocked by the sandbox's Edge process-channel access denial; no screenshots are claimed for this page yet.
+
+## 2026-12-17 - Finalize promotion verification and issuance feedback
+
+- Updated the capability assessment, lifecycle map, impact matrix, known limitations, preservation/role/security/performance notes, and release summary to distinguish selected promotion from still-unverified repetition/reversal workflows. Whole-class promotion remains the default in the existing Classes module.
+- Closed the promotion route's database connection on both successful POST redirects and rendered responses; the selected-promotion route test now asserts closure.
+- The broader relevant regression first exposed that an incomplete stock row could lose the selected item name in an insufficient-stock message. The message now falls back to the validated catalog name. The selected-learner promotion selection passed **17 tests**; the issuance diagnostic rerun passed **4 tests**; the current Student/Fees/Exam/route/migration/Inventory-isolation suite passed **645 tests**.
+
+## Explicit repetition decision and verification - 2026-12-17
+
+- Added a repeat-grade choice within the existing `/admin/classes/promote` workflow. Whole-class promotion remains the default; selected learners remain supported. Repetition is accepted only when the destination is in the immediately following academic year and uses the same school-configured class name and class-group code. The existing allocation transaction and `class_promotion_log` are reused, with a clear `Grade repetition:` label in the notes; there is no new endpoint or schema change.
+- Updated the existing promotion form with the decision, explanation and matching confirmation text. The route forwards the choice and still closes its connection on the response paths.
+- Focused promotion/repetition service and route regression passed **21 tests** in 4.62 seconds. The promotion template's inline JavaScript passed `node --check`. The broad Student/Fees/Exam/route/migration/Inventory-isolation suite passed **649 tests** in 81.44 seconds.
+- Updated the gap analysis, lifecycle map, impact matrix, preservation checklist, limitations, file map, README, security review and test results to reflect the implementation and its limits. Promotion reversal, authenticated browser review and production concurrency/data verification remain open.
+- The uniform issuance screenshot still shows the deployed app's old generic lookup error. The current worktree's form submits a stable item ID and checks that ID within the active school, but it remains uncommitted and undeployed. The screenshot alone does not establish production's submitted payload or data mismatch. No production data was queried or changed, and no commit, merge, push or deployment was performed.
+- The selected-promotion inline JavaScript passed `node --check`; screenshot capture and authenticated browser operation are still unverified.
+- These checks use local fixtures and recording cursors. Promotion browser operation, production MariaDB concurrency, live inventory rows, fee/account reconciliation and release migration handling remain pending. No merge, push, database write, or deployment was performed.
+
+## Parents Register bounded screen and complete print - 2026-12-17
+
+- The existing Parents Register service fetched every guardian and linked child into the normal screen response. A supplied print preview showed 1,271 guardian records; printing is intentionally complete, but the same unbounded retrieval was used for interactive browsing.
+- Updated the existing `/students/parents` route and `StudentService.get_parents_register` contract to count school-scoped guardian matches, return 50 guardian groups per screen page, and load linked child details only for those page IDs. Search and registration-date filters are retained by Previous/Next links. Invalid and reversed date ranges are reported and cleared.
+- Print Register now opens a separate `print_all=1` view using the same applied filters and no page limit, then invokes the browser print dialog. The screen page number does not limit the official register. The existing URL, owner data and guardian/student relationships remain; no schema or permission change was made.
+- Focused service/route checks passed **7 tests**. They cover count and page query scopes, linked-child details, page metadata, preserved filters, date validation, print-all behavior and the empty result case. A query-recording assertion verifies five queries for a screen request and four for full printing; MariaDB query plans and latency were not measured.
+- The first broad run had **652 passes and one failure** because an older isolated test still expected the former bare-list service return. That regression was updated to assert the structured empty-page result and tenant scope; the rerun passed **653 tests** in 85.01 seconds. A subsequent focused query-count assertion passed.
+- Existing Parents screenshots/PDFs predate pagination. Browser acceptance of the new page controls, filter links and full-result print handoff remains pending; no replacement screenshots are claimed. No production data was accessed, and no commit, merge, push or deployment was performed.
+
+## Verify deployed uniform error against local ID fix - 2026-12-17
+
+- The latest production screenshot shows the generic `Item not found for the active school.` alert on `/issue_uniform?admno=362`. Source inspection of the previously reported Render commit `0af040e` confirms its issuance validator performs a same-school stock lookup using the submitted item name and raises that exact message when the lookup fails.
+- The current workspace change instead submits the displayed `item_stock.item_id`, locks and validates that ID for the active school, and uses the returned canonical item name for catalog pricing, stock, receipt, and the existing fee-posting transaction. This change remains uncommitted and undeployed; the screenshot therefore remains consistent with the older deployed lookup path, but does not prove the current Render revision or identify the submitted production row.
+- Focused issuance service and route regression selection passed **12 tests** in 2.40 seconds, covering canonical-name resolution, rejection of a foreign-school ID, price/total validation, stock limits, rollback on fee-posting failure, CSRF, and the rendered stable-ID payload. No production database or account records were queried or changed.
+- No commit, push, merge, or deployment was performed. Live receipt/account reconciliation and browser confirmation after deployment remain pending.
+
+## Parents Register pagination visual-evidence attempt - 2026-12-17
+
+- Rendered the current Parents Register route/template locally with generated guardian and student records and verified it returned page 2 with 50 rows out of 1,271. The output was written to the system temporary directory; no production data was used.
+- Attempts to capture that page with Edge 159.0.4402.55 and Chrome both failed before producing an image because Windows denied the browsers' Crashpad/Mojo IPC channel access. WeasyPrint was unavailable because its native GObject dependency could not be loaded.
+- No replacement screenshot or print PDF is claimed. The stale screenshot limitation is retained in `SCREENSHOT_GUIDE.md` and `KNOWN_LIMITATIONS.md`; authenticated responsive and print review still needs an environment that can run a browser.
+
+## Remove display-name dependency from stable-ID issuance - 2026-12-17
+
+- Final service review found the stable inventory-ID path still rejected an empty client item name before fetching the school-owned stock row, despite treating that name as display-only afterward.
+- The validator now requires a nonblank item name only for legacy name-only requests. When an `item_id` is provided, it resolves the canonical item name from the locked same-school `item_stock` row and uses that name for class-group price, stock, receipt and existing billing processing. The old exact-name client path remains supported.
+- Added a regression for a valid item ID with an empty client name. The complete relevant Student/Fees/Exam/route/migration/Inventory-isolation suite passed **654 tests** in 86.65 seconds.
+- No route, schema, receipt, permission or billing formula changed. The change remains local and undeployed; production rows and financial reconciliation are not verified.
+
+## Admission-number uniqueness assessment - 2026-12-17
+
+- Repository schema review found `studentinfo.AdmNo` is still a global primary key in `database_init.sql`; migration 005 adds `school_id` and an index but does not convert the key. Legacy attendance, exam and fee references also address `AdmNo` alone.
+- Existing behavior intentionally sequences numeric IDs using the active school's maximum, checks candidate/manual/bulk IDs globally, and uses a shared advisory lock around admission writes. Changing to school-only uniqueness would conflict with the schema and legacy references, so no production rule or schema was changed.
+- Added service regressions proving cross-school collisions are rejected before manual or bulk student insertion; manual admission rolls back and both paths release the named lock. The manual admission, bulk admission, sequence collision and cross-school collision checks passed **4 tests**.
+- Production DDL, all external integrations, and any future per-school identifier migration remain unverified/out of scope. See Decision 010 and the gap analysis.
+
+## Student transfer-field evidence review - 2026-12-17
+
+- A source search across Student routes/services and templates found no student transfer, withdrawal, leaving-certificate, or clearance workflow. The only application-level transfer references in scope are fee-payment transfers, not student movement.
+- A legacy SQL snapshot contains `studentinfo.transfered VARCHAR(128)`, but the current Student application code does not read or write it. Its values and semantics were not inspected or inferred. The existing Active/Blocked flag remains the only verified Student lifecycle status.
+- Updated the lifecycle evidence map, gap analysis, and known limitations to keep this field out of status displays until its data meaning and owner workflow are verified. No route, model, schema, or user-visible status changed.
+
+## Live uniform issuance error follow-up - 2026-12-17
+
+- A new `/issue_uniform?admno=362` screenshot still shows the generic `Item not found for the active school.` alert. That exact message is returned by the name-only issuance validator in `origin/main`; the newer local form posts the inventory `item_id`, and the service resolves it against `item_stock` scoped to the active school before using the canonical name for catalog pricing, stock movement, receipt, and billing.
+- The screenshot's Cardigan row shows stock 98 and quantity 1, but it does not expose every submitted row. It therefore cannot identify which item in the KES 2,800 request failed or establish whether production rows and the active school match. No production database was queried or modified.
+- Focused local route/service verification passed **8 tests**. This does not confirm a Render deployment: the item-ID form/service edits remain uncommitted in this workspace and the current live revision remains unverified.
+
+## Student profile preservation and role regression follow-up - 2026-12-17
+
+- Rechecked the profile route, template and existing integration fixtures against the preservation checklist. Added rendered assertions for all eight profile panels and for the existing fee-statement, uniform-receipt, Attendance and academic-history actions in the Activity panel.
+- Added a Directory render assertion that hides Data Quality from non-admins and a direct POST authorization regression proving non-admins cannot reach the Active/Blocked status mutation database path. Existing tests also cover required status-change reason, transition audit writes, admin-only status-history reads, school scoping and Data Quality exception links.
+- Corrected checklist placement: Data Quality is a Directory action, not a profile action. Updated the profile/role evidence statuses only where route, service and rendered-response tests now provide evidence.
+- Focused profile, role, status-history and Data Quality regressions passed **13 tests**. This does not replace authenticated browser, print, production-role or live finance verification.
+
+## Student Directory acceptance evidence follow-up - 2026-12-17
+
+- Strengthened the rendered Directory route check to verify Reset Filters, the existing admission/register/parents/import/profile/edit links, all current table headings, and preservation of every active search/filter parameter across Previous, Next and Print Filtered List links.
+- Added an empty-result assertion for the existing no-record message and Admit Student action. Updated the preservation checklist for these route/render and school-scoped query checks.
+- Focused Directory service/route checks passed **7 tests**. Representative MariaDB result behavior for modern/legacy historical allocations, interactive bulk selection, browser print pagination/fit, and mobile/keyboard behavior remain unverified.
+
+## Student Directory historical-year and uniform issuance follow-up - 2026-12-17
+
+- Tightened the historical placement-year filter: a selected school year must now match an actual modern or legacy class-allocation row for that student. Previously, the predicate only confirmed that the school-level academic-year record existed, which could let students without a placement in that year through. Added assertions for both count and page queries. Representative populated-MariaDB results remain pending.
+- Rechecked the live uniform issuance alert against the local code. The displayed generic `Item not found for the active school.` is consistent with the previously inspected name-based deployed validator. The current worktree form submits the school's stable inventory ID, and the service locks that same-school row and uses its canonical item name for existing price, stock, receipt and fee processing.
+- The screenshot does not reveal which of the submitted items failed or the active school/item IDs. No production data was queried or changed. The stable-ID correction remains uncommitted and undeployed, so this local test cannot establish production behavior.
+- The combined focused issuance and Student Directory service/route regression passed **13 tests** in 4.65 seconds. Browser confirmation of the current deployed revision and an end-to-end production fee/account reconciliation remain pending.
+
+## Complete relevant regression refresh - 2026-12-17
+
+- Re-ran the Student, Fees, Exams, route integration, migration runner, Student status/class-movement migration, and inventory isolation suites after the historical-year membership correction.
+- Result: **660 passed** in 90.29 seconds. This is the current complete relevant suite result; it does not include unrelated repository tests or replace the pending browser, production migration, role-account, populated-MariaDB and live accounting checks.
+- No production database was accessed. No commit, push, merge or deployment was performed.
+
+
+## Complete relevant suite refresh - 2026-12-17
+
+- Re-ran the complete current Student/Fees/Exam/route/migration/Inventory-isolation regression after adding manual and bulk cross-school admission-number collision coverage.
+- Result: **656 passed** in 85.27 seconds. The exact command and scope are recorded in `TEST_RESULTS.md`.
+- This does not replace pending authenticated browser, current Parents print, production migration, live uniform stock/accounting, or representative performance checks. No production data was accessed and no commit, push, merge, or deployment was performed.
+
+
+## Admission Book screen paging and complete print handoff - 2026-12-17
+
+- The Admission Book previously loaded every filtered admission row into the interactive table and its Print Register button printed that same page response. The statutory register remains complete for printing; interactive screen requests now use a 50-row page and school-scoped matching count.
+- Previous/Next links retain keyword, class, status, and admission-date filters, and row numbers remain sequential. Print Register opens the existing route with `print_all=1`, fetches every matching record, shows the full count and invokes the print dialog. Existing URLs, filter names, data ownership, schema and business writes are unchanged.
+- The service shares one school-scoped query definition between count, page and full-print reads. A screen service call uses a count plus a bounded row query; explicit printing uses one complete row query. Query plans, latency, browser memory and actual print pagination remain unmeasured.
+- Focused route/service checks passed **6 tests**; the complete relevant Student/Fees/Exam/route/migration/Inventory-isolation suite passed **659 tests** in 87.47 seconds. Existing Admission screenshots/PDFs predate the new paging and print handoff; browser capture still needs refresh.
+- No schema or production data changed, and no commit, push, merge or deployment was performed.
+
+## Student profile display-rule and print timestamp follow-up - 2026-12-17
+
+- Reused the existing date formatter for the profile admission date, birth date and official record sheet. The print template's generated-on field had no route value and was blank; the profile route now supplies the timestamp through the formatter. Date-only values stay compact, while meaningful time and timezone offsets remain visible.
+- Replaced misleading profile fallbacks for blank gender, category, class group, sibling placement, transport route, receipt reference and payment mode with context-aware labels. A missing payment mode no longer displays â€œCashâ€; stored numeric financial values and the existing status logic were left unchanged.
+- Focused formatter/profile-render checks passed **11 tests**. The complete relevant Student/Fees/Exam/route/migration/Inventory-isolation suite passed **662 tests** in 89.65 seconds after these changes.
+- The worktree still contains the local stable inventory-ID issuance handoff that addresses the old deployed name-based lookup shown in the supplied screenshot. No live Render revision or production item/account rows were queried; issuance remains uncommitted and undeployed. Legacy blank/unknown status presentation and financial aggregate defaults remain on the display-rule checklist pending source-semantics review.
+
+## Student Active/Blocked consistency follow-up - 2026-12-17
+
+- Compared `StudentService.toggle_status` with the profile, Directory, Admission Book, Parents Register and their filters. Mutation already recognizes `YES`/`1`/`TRUE` as Blocked and `NO`/`0`/`FALSE`/empty values as Active, while some presentation and filter paths recognized only `YES`/`NO`.
+- Added one display helper to apply the established vocabulary consistently. Unknown non-empty values remain visible as stored and are excluded from the Active/Blocked filters. No lifecycle vocabulary, mutation path, permission, route, schema, or history format changed.
+- Extended display, query-scope and transition regressions, including legacy true/false strings. Focused status/profile/register checks passed **17 tests**; the complete relevant Student/Fees/Exam/route/migration/Inventory-isolation suite passed **676 tests**.
+- This validates application behavior with local fixtures; actual production status values and authenticated browser behavior remain unverified. No commit, push, merge or deployment was performed.
+
+## Uniform issuance mixed-collation query follow-up - 2026-12-17
+
+- A local `/issue_uniform?admno=26004` screenshot shows MySQL error 1267 (`utf8mb4_unicode_ci` versus `utf8mb4_general_ci`) during a text comparison. The route loads the student's class group, joins the class catalog to inventory stock, and later validates catalog prices; each path can compare text from tables created with different collations.
+- Normalized the catalog, stock-name, class-group and price-validation comparisons through `CONVERT(... USING utf8mb4) COLLATE utf8mb4_unicode_ci`. The student lookup also now follows the Directory's modern-current plus legacy placement fallback and reads the configured group from the resolved class row, always within the active school.
+- The issuance page now explains when the student is absent, has no current class group, or has no priced catalog, and offers an admission-number reload field instead of showing an empty issuable form. No database collation, schema, credential, permission, stock, receipt, or billing behavior changed.
+- Focused uniform issuance service, page and profile handoff checks passed **18 tests**. The local error page has not yet been rechecked in a browser, and the exact failing SQL frame was not visible in the supplied screenshot.
+- The complete relevant Student/Fees/Exam/route/migration/Inventory-isolation regression suite passed **679 tests** in 121.62 seconds after this change, superseding the previous 676-test run.
+- No production database was queried, and no commit, push, merge, or deployment was performed.
+
+## 2026-12-17 - Uniform price maintenance recovery
+
+- Diagnosed the reported `/manage_stock` alert: `templates/manage_prices.html` contained leftover merge-conflict markers and duplicate `{% endblock %}` tags. The inventory route also supplied a context shape that did not match the page, and the price form targeted a missing endpoint.
+- Rebuilt the page on the existing `/manage_uniform_items` routes for adding items, setting class-group prices, and deleting items. The manager view now renders canonical configured group names and current prices; negative prices are rejected. Restored the issuance lookup to resolve the configured class-group name, with modern and legacy placement fallback, matching the name used by the existing uniform-price catalog.
+- Focused manager and issuance regressions pass. The complete relevant Student/Fees/Exam/route/migration/Inventory-isolation suite passed **680 tests** in 114.19 seconds.
+- The templates and backend have not been rechecked in the user's local browser against their database rows. This change does not establish that items/prices exist for every class group; inspect the page after refresh and set configured prices where needed. No schema, credentials, production data, or deployment state was changed.
+
+## Uniform price input precision follow-up - 2026-12-17
+
+- The restored uniform price form now parses submitted amounts as `Decimal`, rejects non-finite values, and rejects precision beyond two decimal places before invoking the inventory service. Existing negative-price rejection remains in place. This keeps the configured catalog aligned with the issuance service's currency precision and avoids accepting NaN/infinity through direct form submissions.
+- Focused route tests passed **5 tests**. The complete relevant Student/Fees/Exam/route/migration/Inventory-isolation suite passed **683 tests** in 123.43 seconds.
+- This is local automated evidence only. The operator's database catalog and browser screens still need confirmation; no database, production configuration, or deployment was changed.
+
+## Admin shortcut from empty uniform issuance catalog - 2026-12-17
+
+- When a valid student and class group resolve but no class-group uniform prices exist, the issuance warning now includes a direct link to the existing uniform price manager for admins. The link is omitted for missing students, missing class placement, and non-admin viewers. No route permission or issuance behavior changed.
+- Focused tests passed **5 tests**, covering the three existing unavailable-data states, the admin shortcut on an empty catalog, non-admin hiding, and the profile-to-issuance handoff. This does not confirm the operator's configured database rows or browser appearance.
+
+## Surface existing admission form from the student profile - 2026-12-17
+
+- Added a profile-header quick action to the existing printable admission form route, alongside the existing official record sheet, fee statement and edit actions. The link is available to every user who can view the profile, matching the existing admission-form route's login-only guard; no new endpoint or permission was introduced.
+- The profile route/render test passed and confirms the link works for the admin and existing non-admin profile view while fee, uniform and edit actions retain their module/role gating. The browser print output remains part of the open print review.
+
+## Student Directory date-filter validation - 2026-12-17
+
+- The directory accepted raw admission-date query strings and forwarded them to its SQL service, unlike the Admission Book and Parents Register. It now validates YYYY-MM-DD dates and rejects reversed ranges before querying. Invalid date filters are cleared while the keyword/class/status and remaining valid filters are preserved, and an actionable error is shown.
+- Focused directory route/render checks passed **4 tests**, including valid filter forwarding and malformed/reversed date ranges. Browser verification of filter behavior and date picker interaction remains pending.
+
+## Verification record reconciliation - 2026-12-17
+
+- Reconciled migration 082 checklist language with the existing TEST_RESULTS evidence: DDL/schema and synthetic writer insert/read/commit/rollback validation on the approved isolated local MariaDB test schema is complete; the temporary table was dropped. Production migration and release coordination remain pending.
+- Audited profile exam-summary reads. `StudentService.get_exam_summaries` aggregates mean marks once; `ExamManagementService` caches class scale IDs and grading details, so the profile does not issue a grading SQL query per exam summary. Added this source-trace result to the performance checklist without claiming measured latency or live query-plan evidence.
+- Documentation-only update; no database, application configuration, production, or deployment state changed.
+
+## Admission Book date and print correctness follow-up - 2026-12-17
+
+- Fixed the Admission Book template to use the route's existing `total_records`, `pages`, and `page_size` context values. This restores correct filtered record counts, page totals, and short-page row ranges.
+- The full-register link now sends the `print_all=1` parameter understood by the existing route, the full-print page no longer presents a redundant link back to itself, and admission dates use the shared formatter so meaningful times are retained. Restored the 100% column widths expected by the print-layout regression.
+- The prior two reproducible integration failures are resolved. The focused Admission Book route suite passed **3 tests**; the complete relevant Student/Fees/Exam/route/migration/Inventory-isolation suite passed **691 tests** in 130.88 seconds.
+- Browser/PDF review of the current print output remains pending. No database, route, schema, production configuration, commit, push, merge or deployment was changed.
+
+## Uniform and Student template compilation check - 2026-12-17
+
+- Compiled the current `manage_stock.html`, `manage_prices.html`, `issue_form.html`, `student_profile.html`, `admission_book.html`, and `parents_register.html` through the Flask Jinja environment; all six compiled successfully.
+- The supplied `/manage_stock` screenshot's unknown-`endblock` message does not reproduce from the current local template source. This check does not verify a running browser instance or prove which local/deployed revision produced the screenshot.
+
+## Attendance integration verification scope - 2026-12-17
+
+- Added the Attendance route and school-isolation suites to the profile integration verification; **8 tests passed**. The service tests cover same-school scope, inclusive date bounds for summary/history, saved-row-only counts, and the bounded recent-row list. The profile route/render test confirms non-admins neither see the Attendance panel nor trigger its service query. Updated that verified preservation item.
+- Production-data comparison with the Attendance report remains open; local recording-cursor tests do not prove populated production rows.
+
+## Student Directory bulk-selection feedback - 2026-12-17
+
+- Individual checkbox changes now synchronize the select-all checkbox and its indeterminate state. The selected-row total is announced with a polite live region; the existing current-page-only selected print action is unchanged.
+- Updated the Directory route/render regression to verify accessible control labels, print action presence, live count semantics, and mixed-selection state wiring. The focused Directory test passed (**1 passed**). Interactive browser operation and printed selected-row output remain unverified.
+- The combined relevant Student/Attendance/Fees/Exam/route/migration/Inventory-isolation suite passed **699 tests** in 137.54 seconds. No database, route, schema, production configuration, commit, push, merge or deployment was changed.
+
+## Student Profile missing-value consistency - 2026-12-17
+
+- Extended the profile display helper to accept a context-specific missing label and consistently treat empty/dash values as missing for class, stream, group, route, academic year, allocation history, attendance class, term labels and movement reasons. The official record sheet uses the same class/stream handling.
+- Numeric National ID `0` remains displayed, in line with the rule that zero is data unless its meaning is verified otherwise. No stored values or calculations changed.
+- Updated the profile integration fixture to exercise legacy dash markers and a zero-valued ID. Focused profile rendering and uniform handoff checks passed (**2 passed**; the specific profile display regression passed **1 test**). The combined Student/Attendance/Fees/Exam/route/migration/inventory-isolation suite passed **699 tests** in 135.23 seconds.
+- Browser/print review and interpretation of unknown legacy statuses and financial aggregate defaults remain open.
+
+## Parents Register privacy preservation audit - 2026-12-17
+
+- Compared the current Parents Register service select list and template fields to `HEAD`. Guardian name, phone, national ID, email, residence, registration date and the existing linked-child name/admission number/class/status fields are unchanged; template changes add page-relative numbering and pagination controls. No family finance or additional personal fields were introduced.
+- Marked the “sensitive data visibility has not expanded” preservation item complete based on this source diff. Authenticated role-account browser verification remains open.
+
+## Admission and import form field-name preservation audit - 2026-12-17
+
+- Compared `templates/student.html`, `edit_student.html`, `bulk_admit.html`, and `bulk_import_preview.html` against the original inventory commit `541f3336782f20dcb043474a388ed04e2522727a`. No existing submitted field names were removed or renamed. Bulk Preview adds the hidden `source_row_number[]` metadata needed to report original CSV line numbers after row removal; it also adds required markers matching server-side required-field validation.
+- Marked the field-name preservation criterion complete. This source audit does not establish that every browser validation, failed-submit value retention, keyboard interaction, or mobile flow was exercised.
+
+
+## Uniform catalog name/code compatibility correction - 2026-12-17
+
+- The issuance page resolves a student class group to the configured display name, while older `uniform_prices` rows may retain the corresponding class-group code. The previous catalog query matched only the supplied string and could miss those existing prices.
+- Updated the existing single school-scoped catalog/stock query to resolve the configured group name and code together. When both legacy code-keyed and canonical name-keyed rows exist for one item, the configured-name price is preferred and only one item is presented.
+- The complete inventory school-isolation suite passed 243 tests. This covers query scope and name/code duplicate preference using local recording fixtures; it does not confirm the school live catalog rows or browser behavior.
+- No catalog rows, schema, routes, credentials, or production data were changed. The correction remains local and uncommitted.
+
+
+## Combined regression refresh after uniform catalog compatibility correction - 2026-12-17
+
+- The combined Student, Attendance, Fees/Exam, route integration, migration, and Inventory isolation suites passed **700 tests** in 129.39 seconds. This includes the configured class-group name/code compatibility regression.
+- This result is local automated evidence. Browser, authenticated role, production migration, live stock and exactly-once fee/account reconciliation checks remain release gates.
+
+
+## Stock Management actual-template render correction - 2026-12-17
+
+- Rendering `/manage_stock` with its actual Jinja template exposed stale un-namespaced `url_for` calls for Procurement and Inventory routes. Replaced them with the registered `procurement.*` and `inventory.*` endpoint names for the dashboard, stock ledger, print action and both stock forms. The earlier route test had patched out template rendering and therefore could not detect this.
+- Added an authenticated route/render regression that exercises the real template and checks all four links/actions. Focused stock and uniform-price route checks passed **3 tests**.
+- After this fix, the combined Student/Attendance/Fees/Exam/routes/migrations/inventory-isolation suite passed **701 tests** in 130.95 seconds. The full repository suite passed **1,015 tests** and failed **8** platform-route presentation assertions in `tests/test_platform_routes.py`; that test file and platform templates were not modified.
+- The user's reported browser's exact `unknown tag endblock` message is not reproduced by these source checks; the local stock route had a separate verified endpoint-build failure, now fixed. Render/browser behavior remains unverified. No route declaration, schema, credentials or production data changed.
+
+
+## Uniform price manager error recovery - 2026-12-17
+
+- Price update validation or service failures now redirect back to the uniform price manager, retaining the flashed error, instead of sending the user to stock management. This keeps the existing pricing workflow visible when a catalog row cannot be updated.
+- The route/inventory test files passed **506 tests** in 123.45 seconds after both the stock template endpoint correction and this price-manager redirect correction. No live catalog or browser session was available to verify the user's exact database state.
+
+
+## Student workflow template endpoint audit - 2026-12-17
+
+- Audited literal `url_for` endpoint references in eleven Student, register, admission, promotion and uniform templates against the live Flask route map. Found and corrected three references to un-namespaced endpoints: uniform submit, class-management navigation on the promotion page, and the Student Edit Discard link. Each now uses its existing blueprint endpoint; the generated public paths and route definitions remain unchanged.
+- Added a reusable template endpoint audit regression and real-render assertions for uniform submit, promotion navigation, and Student Edit Discard. The focused endpoint and rendering checks passed **4 tests**. The stock and price manager real-render checks passed in the preceding route/inventory run (**506 passed**).
+- This verifies the current local Flask route map and template rendering only; browser behavior on Render remains unverified.
+
+
+## Student route and inventory regression refresh - 2026-12-17
+
+- Reran the complete Student route integration and Inventory isolation test files after the class-group catalog compatibility fix, stock/pricing error recovery and literal endpoint corrections. Result: **508 passed** in 130.84 seconds.
+- This is current local automated evidence for those route and inventory test files. It does not cover authenticated browser behavior, printed output, production MariaDB rows, or live fee/account reconciliation.
+
+
+## Full repository regression refresh - 2026-12-17
+
+- The current full repository suite passed **1,018 tests and failed 8** in 183.40 seconds. The eight failures are the same platform presentation assertions in `tests/test_platform_routes.py`; no Student/Inventory template, route, service, or test file is involved in those failing test names.
+- The Student route integration and Inventory isolation suites, run separately on this current worktree, passed **508 tests**. This is current evidence of the changed Student/Inventory route behavior alongside the wider regression report.
+
+## Register mobile overflow correction - 2026-12-17
+
+- Inspection of saved 390px captures showed the Admission Book and Parents Register were clipped horizontally. The current worktree constrains the mobile page and filter controls and puts each wide table in its own keyboard-focusable, horizontally scrollable region with a visible focus outline.
+- Added accessible region names and a focusable scroll container to each register table. Added a source regression for these mobile affordances.
+- The focused responsive, print-column and Admission render checks passed 4 tests. The Student route, Inventory isolation and Student service suites passed 578 tests in 125.24 seconds after this change.
+- Exact-viewport browser recapture remains pending; no mobile visual acceptance or production behavior is claimed from the automated tests.
+
+## 2026-12-17 - Attendance profile/report query parity review
+
+- Compared AttendanceService.get_student_attendance used by the profile with get_attendance_summary used by /attendance/report. Both read saved student_attendance rows in the active school and join the class by class ID and school. The report uses inclusive BETWEEN bounds; the profile uses inclusive >= / <= bounds for the selected student. Neither query synthesizes missing dates as present.
+- tests/test_attendance_isolation.py and tests/test_attendance_routes.py passed 8 tests. These cover school scope, date parameters, returned saved-row counts, and report date filters.
+- Checklist item 'Attendance counts and rows match the Attendance report' remains open: current tests do not reconcile one student's actual rows and status totals against that student's contribution to the report, and no authenticated browser or representative database session was available. No attendance records were changed.
+
+
+## 2026-12-17 - Execute Student Profile attendance/report parity regression
+
+- Added a SQLite-backed test that executes both existing AttendanceService queries over the same synthetic tables and records. It checks the selected student's expected contribution to the report aggregate, both inclusive date boundaries, a row beyond the end date, a duplicate student identifier in a different school, and a second learner in the report class. The profile returns only the selected learner's saved rows; absent/unrecorded dates are not synthesized.
+- `python -m pytest tests/test_attendance_isolation.py -q -p no:cacheprovider`: **5 passed**. The Student Profile attendance/report query behavior is now verified with executable service-level evidence. Authenticated browser and live-data review remain open.
+
+
+## 2026-12-17 - Honor Admission Book rows-per-page selection
+
+- Source review found that admission_book.html offered 25, 50, 100, and 200 rows per page while students.admission_book always called the service with 50. The visible control therefore did not affect results.
+- The route now accepts only the four displayed page sizes, uses 50 for invalid/missing values, passes the selected size to both normal and invalid-date recovery queries, and provides the available sizes back to the template. The complete filtered print path remains service-controlled and unbounded.
+- Added a real-template route regression for 25/100 and invalid values. Focused Admission Book route/print tests passed **7 tests**.
+
+
+## 2026-12-17 - Use shared legacy status formatter in Admission Book
+
+- Admission Book rows previously mapped only literal YES/NO/blank values in Jinja, even though the route supplied the shared display_student_status helper and the service/filter contract also supports legacy 1/0/TRUE/FALSE values. Changed the status cell to use the shared formatter, preserving unknown non-empty values as stored.
+- The real Admission Book route render regression now includes a stored 1 value and asserts the status cell displays Blocked rather than raw 1. The Admission Book render and student status semantic tests passed **11 tests**.
+
+
+## 2026-12-17 - Preserve manual Admission and Edit form submissions on errors
+
+- A real-route review found both forms re-rendered after an error using blank/default Admission inputs or the unchanged stored Edit record, discarding what the user had submitted. Routes now pass submitted form data back to their templates; the controls preserve text/date values, radios, and class/category/group/route selections while keeping initial GET values based on the existing defaults/record.
+- Added route/template regressions for duplicate admission number and an Edit service validation error; existing manual admission optional/generated and explicit admission-number success/redirect tests remain passing. Focused command passed **5 tests**. No route declarations, submitted field names, permissions, or CSRF controls were changed.
+
+
+## 2026-12-17 - Combined Student modernization regression refresh
+
+- After Attendance query parity coverage, Admission Book page-size handling/status rendering, and manual Admission/Edit error-state preservation, the combined Student, Fees/Exam, Attendance, migration, route integration, and Inventory isolation suites passed **712 tests** in 168.89 seconds.
+- This verifies the current local code and test fixtures. It does not replace authenticated browser review, a live fee/accounts reconciliation, production migration rollout, or production database verification.
+
+
+## 2026-12-17 - Align printed profile values with display rules
+
+- The Student Profile screen preserved an unknown gender value and treated dash as missing for category, but the official print sheet hid unknown gender as Not recorded and showed category dash. The print sheet now uses the same display helper as the screen. A real rendered-profile regression covers unknown gender X, missing category dash, and confirms National ID 0 remains visible.
+- Reviewed the financial zero fallback against FeesService.get_student_balance, which explicitly returns Decimal 0.00 when no ledger row exists. Added a focused regression for that source contract. Focused profile render and fee service checks passed 2 tests.
+
+
+## 2026-12-17 - Admission/Edit preservation baseline audit
+
+- Parsed the manual Admission and Edit controls at baseline commit 541f333 and in the current worktree. Control names and required markers match exactly, including both CSRF fields. The route source diff shows no change to validation logic, authorization decorators, CSRF handling, or successful submission branches; only submitted form values are now passed back on error re-renders.
+- Added a successful Edit submission regression verifying update context and redirect to the same Student Profile route. Focused Admission/Edit success and error-state tests passed 6 tests. The Admission/Edit preservation checklist's required fields, CSRF/permissions, and outcome/redirect items are now checked. Mobile/keyboard verification remains open.
+
+
+## 2026-12-17 - Execute historical placement-year queries against representative data
+
+- Added an SQLite-backed regression that executes the Student Directory service queries with a modern allocation, a legacy allocation, a later-year allocation, an archived class, and overlapping class IDs across schools. It confirms the selected historical year resolves both allocation systems, exposes the archived class choice, and excludes unrelated records.
+- The fixture exposed a missing school constraint on the legacy allocation-to-class join, which could duplicate a row and resolve another school's class if class IDs overlap. The join now explicitly matches the allocation, student, and class school IDs.
+- Focused historical/class-filter tests passed: 3 passed. The full Student test file is being rerun. Production MariaDB rows remain unverified.
+
+- The complete Student service test file passed **71 tests** after the historical allocation fixture and school-scoped legacy class join correction. The combined Student, Fees/Exam, route integration, migration, Inventory isolation, and Attendance suite then passed **715 tests** in 132.64 seconds.
+
+- Exercised the Student Directory template's actual bulk-selection JavaScript in a synthetic DOM harness: select-all skipped a hidden row, the toolbar count and visibility tracked selection, selected printing marked only checked rows and set the print count, and the afterprint handler restored page state. This is behavior-level JavaScript evidence, not a browser/PDF acceptance check; checklist item 14 remains open for real browser verification.
+
+- Traced the profile billed-total query against FeesService.post_uniform_issuance_charge: uniform issuance writes one fee_ledger row with type CHARGE (plus the legacy fodebit update/insert) in the caller's transaction, and the profile billed-total aggregation includes CHARGE rows. Added an explicit regression assertion for the ledger type; uniform posting, missing-votehead fallback, and profile fee-summary tests passed (3). Live account mapping and any deployed database-side posting remain unverified.
+
+- Aligned Student Directory search/filter submission with the Admission Book and Parents Register: changing a select no longer submits immediately, allowing several filters to be chosen before the existing Apply button or Enter submits the GET form. Query fields, filter values, page links, and full-filter print behavior are unchanged. Six Directory route cases passed.
+
+- The Student Data Quality report was rendering every blocked value other than literal YES as Active. It now uses the shared studentinfo.blocked display contract: legacy 1/TRUE values show Blocked, known active values show Active, and unknown non-empty values remain visible for review. Added real-route rendering coverage for 1 and an unknown value; focused status/render tests passed 11 cases.
+
+- Added an accessible keyboard-focusable region and visible focus outline around the wide Student Data Quality results table. This provides a named keyboard scroll target on narrow screens without changing columns or records. The rendered admin route and non-admin denial tests passed (2). Actual mobile device/browser review remains pending.
+
+- Strengthened Data Quality paging evidence: the rendered admin page now has a multi-page fixture proving Previous/Next preserve both search and issue filters; service tests verify page-size bounds and invalid-page defaults. Updated the performance checklist to reflect these verified limits and paging behavior. Four focused service/route tests passed.
+
+- Expanded keyboard verification for Student Profile tabs by executing the current template JavaScript in a Node DOM harness. ArrowLeft/Right wrapping, Home/End, click activation, focus movement, tab ARIA selection, panel visibility, preservation of unrelated query parameters, and popstate restoration all passed. This complements the earlier isolated Edge ArrowRight check; it does not replace authenticated browser, mobile or assistive-technology review.
+
+
+## 2026-12-17 - Use active school branding on the Student Profile print sheet
+
+- Replaced the generic `SCHOOL MANAGEMENT SYSTEM` heading on the official Student Profile record sheet with the existing `school.school_name` branding context, retaining a fallback for unavailable branding. No new query or route was added.
+- Extended the profile route/render regression to check the dedicated print sheet, its print-only styling, actual school branding, and that financial print details are present for an authorized viewer but absent for a viewer without the Fees grant.
+- Verification: `python -m pytest tests/test_blueprint_route_integration.py::test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters -q -p no:cacheprovider` ? 1 passed. Browser/PDF pagination and print rendering remain unverified.

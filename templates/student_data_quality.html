@@ -59,7 +59,8 @@
         </div>
 
         {% if students %}
-        <div class="overflow-x-auto">
+        <div class="overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 focus-visible:outline-offset-2"
+             role="region" aria-label="Student data quality results table" tabindex="0">
             <table class="student-table min-w-full">
                 <thead>
                     <tr>
@@ -105,10 +106,13 @@
                             </div>
                         </td>
                         <td data-label="Status">
-                            {% if student.blocked|string|upper == 'YES' %}
-                            <span class="student-badge student-badge--danger">Blocked</span>
+                            {% set displayed_status = display_student_status(student.blocked) %}
+                            {% if displayed_status == 'Blocked' %}
+                            <span class="student-badge student-badge--danger">{{ displayed_status }}</span>
+                            {% elif displayed_status == 'Active' %}
+                            <span class="student-badge student-badge--success">{{ displayed_status }}</span>
                             {% else %}
-                            <span class="student-badge student-badge--success">Active</span>
+                            <span class="student-badge student-badge--neutral">{{ displayed_status }}</span>
                             {% endif %}
                         </td>
                         <td data-label="Actions" class="whitespace-nowrap">

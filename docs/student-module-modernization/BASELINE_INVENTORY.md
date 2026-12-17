@@ -16,7 +16,7 @@
 | Admission Register | `templates/admission_book.html` | `/students/admission-book` | Search, class/status/admission date range filters, admission date and number columns, profile links, print-only heading/filter summary with generation time, and an A4 landscape table with repeated headers. ISO date/timestamp strings are formatted consistently, meaningful times/offsets are retained, and the one-source colgroup controls print widths. Service uses a dedicated all-record school-scoped query and resolves multiple legacy-current modern allocations to the latest calendar-year placement so a student appears once. Actual browser pagination remains unverified. |
 | Parents & Guardians Register | `templates/parents_register.html` | `/students/parents` | Search and registration-date filtering; linked children show admission number, current class when available and active/blocked status, with direct profile links; responsive and print table rules. |
 | Student Profile | `templates/student_profile.html` | `/student/<admno>` | Accessible tabs for Overview, Academic, Fee Statement, Uniforms, Subjects and Exams; admin-only Attendance tab matching the existing Attendance report gate. Existing guardian/sibling, allocation, fee/payment, uniform receipt, subject and exam data remain. Attendance displays saved status counts and up to 30 latest records, with optional date range. Uniform tab links to `/issue_uniform?admno=...`. |
-| Manual Admission | `templates/student.html` | `/admit` | Direct registration, student/guardian fields, placement and optional transport assignment; transport may invoke Fees invoice service. |
+| Manual Admission | `templates/student.html` | `/admit` | Direct registration, student/guardian fields, placement and optional transport assignment; transport may invoke Fees invoice service. Numeric generation uses the active school's highest numeric ID, while collision checks remain global under the legacy `studentinfo.AdmNo` primary key; explicit alphanumeric IDs are retained. |
 | Edit Student | `templates/edit_student.html` | `/student/<admno>/edit` | Existing student/guardian/class edits. |
 | Bulk Admission | `templates/bulk_admit.html` | `/admit/bulk` | CSV upload, preview and final import path. |
 | Bulk Import Preview | `templates/bulk_import_preview.html` | Rendered from `/admit/bulk`; final POST `/admit/bulk/process` | Row validation/correction and import actions. |
@@ -28,13 +28,13 @@
 - Attendance: `blueprints/attendance/routes.py`, `services.py`; saved student attendance and logs plus school summary report. Admin Student Profiles read saved student records and totals through the same service; non-admin profile requests do not run the query; no attendance writes are performed from the profile.
 - Exams: `blueprints/exams/`; marks, assessments, scales, reports and analytics.
 - Fees/Finance: `blueprints/fees/`, `blueprints/finance/`; fee ledger, payment, account and sponsorship behavior.
-- Uniforms/Inventory: `blueprints/inventory/routes.py`, `services.py`; student issuance page, stock movement and `uniform_receipts`. Inspected issuance path does not call Fees/Finance to post a student debit.
+- Uniforms/Inventory: `blueprints/inventory/routes.py`, `services.py`; student issuance page, stock movement and `uniform_receipts`. The initial inventory found the student debit path missing; current local code delegates the debit and ledger charge to `FeesService`, with production reconciliation still pending.
 - Transport: `blueprints/transport/`; route assignment and reporting. Student admission/edit/profile consume route information.
 - Student master/guardians: `studentinfo`, `parentinfo`; `parentID` links a student to one current guardian reference and can group siblings.
 
 ## Source-versus-deployment distinction
 
-The local feature branch contains commit `d925519` (“Complete student register and profile improvements”), while the locally cached `origin/main` points to `c0d811c` and does not contain `d925519`. The Render dashboard screenshot previously supplied showed deployed commit `0af040e`. The deployed screenshots showing no admission date/filter and no visible uniform issuance action are therefore consistent with the live application using an older revision. This is a repository/history comparison, not a live Render status check. Do not infer that the local template change has been deployed.
+The current local branch is `fix/student-profile-tabs` at `9e20eca`; the cached `origin/main` points to `c0d8114`. A previously supplied Render dashboard screenshot showed deployed commit `0af040e`, but this is historical evidence only and does not establish the live revision now. The Admission Book and Uniform fixes described in this inventory are local worktree changes and have not been verified on Render.
 
 ## Verified gaps and unresolved checks
 
@@ -43,7 +43,7 @@ The local feature branch contains commit `d925519` (“Complete student register
 - The admin-only profile attendance panel is automated-test covered, including non-admin query gating; live report parity, authenticated browser interaction, and safe role-account verification still need operator confirmation.
 - No Student-specific document storage/upload/download workflow was found in the inspected code.
 - The Parents model does not establish multiple guardian roles per student.
-- The repository's uniform issuance path records stock/receipt details but has no visible fee debit/account posting call; reconcile this with the operator's reported integration before changing money movement.
+- The current worktree uniform issuance service posts the legacy uniform debit and modern Fees ledger charge through `FeesService` in the existing issuance transaction. Automated posting and rollback coverage exists; live production account mapping, triggers, and exactly-once reconciliation remain unverified.
 - Print CSS exists for both registers, but actual local browser print output, role visibility and mobile layouts were not verified.
 - The profile and both registers load multiple data sources/result rows. No safe live query/latency measurement was available; the class-scale service caches results by class, so repeated SQL was not verified.
 

@@ -328,12 +328,58 @@
 @media screen and (max-width: 800px) {
     .student-module .student-page {
         width: min(100% - 1rem, 88rem);
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
         padding-block: 1rem;
+    }
+
+    .student-module .student-page > *,
+    .student-module .student-page-header > *,
+    .student-module .student-page-header > div:first-child > * {
+        min-width: 0;
+        max-width: 100%;
     }
 
     .student-module .student-page-header {
         flex-direction: column;
         align-items: stretch;
+    }
+
+    .student-module .student-page-header > div:first-child {
+        width: 100%;
+        min-width: 0;
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .student-module .student-page-header > div:first-child > div {
+        width: 100%;
+        flex: 0 0 auto;
+        min-width: 0;
+    }
+
+    .student-module .student-page-title {
+        overflow-wrap: anywhere;
+    }
+
+    .student-module .student-page-description {
+        overflow-wrap: anywhere;
+    }
+
+    .student-module .parents-register-filters > * {
+        min-width: 0;
+    }
+
+    .student-module .parents-register-filters input,
+    .student-module .parents-register-filters select {
+        box-sizing: border-box;
+        width: 100%;
+    }
+
+    .student-module .parents-register-filters input {
+        min-width: 0;
+        max-width: 100%;
     }
 
     .student-module .student-toolbar > * {
@@ -350,6 +396,22 @@
     .student-module .student-table-wrap {
         border: 0;
         background: transparent;
+    }
+
+    .student-module .parents-table-scroll,
+    .student-module .admission-table-scroll {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        overflow-x: auto;
+        overscroll-behavior-inline: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .student-module .parents-table-scroll:focus-visible,
+    .student-module .admission-table-scroll:focus-visible {
+        outline: 3px solid var(--student-color-primary);
+        outline-offset: 2px;
     }
 
     .student-module .student-table,

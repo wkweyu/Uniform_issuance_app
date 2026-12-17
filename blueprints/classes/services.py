@@ -406,15 +406,42 @@ class ClassManagementService:
             raise e
 
     @audit_log('promote_students')
-    def promote_students(self, old_class_id: int, new_class_id: int, promoted_by: int, notes: str) -> Dict:
+    def promote_students(
+        self,
+        old_class_id: int,
+        new_class_id: int,
+        promoted_by: int,
+        notes: str,
+        student_ids: Optional[List[str]] = None,
+        progression_type: str = 'PROMOTION',
+    ) -> Dict:
         if old_class_id == new_class_id:
             raise PromotionError("Choose different source and destination classes.")
+
+        progression_type = str(progression_type or 'PROMOTION').strip().upper()
+        if progression_type not in ('PROMOTION', 'REPETITION'):
+            raise PromotionError("Choose promotion or grade repetition.")
+
+        selected_student_ids = None
+        if student_ids is not None:
+            if not isinstance(student_ids, (list, tuple)):
+                raise PromotionError("Selected students must be provided as a list.")
+            selected_student_ids = []
+            for student_id in student_ids:
+                normalized_id = str(student_id or '').strip()
+                if not normalized_id:
+                    raise PromotionError("Each selected student must have a valid admission number.")
+                if normalized_id not in selected_student_ids:
+                    selected_student_ids.append(normalized_id)
+            if not selected_student_ids:
+                raise PromotionError("Select at least one student to promote.")
 
         batch_id = str(uuid.uuid4())[:8]
         self.connection.begin()
         try:
             self.cursor.execute("""
-                SELECT c.classID, c.academic_year_id, ay.year
+                SELECT c.classID, c.academic_year_id, c.class_name,
+                       c.class_group_code, ay.year
                 FROM classes c
                 JOIN academic_years ay ON ay.id = c.academic_year_id
                     AND ay.school_id = c.school_id
@@ -423,7 +450,8 @@ class ClassManagementService:
             """, (old_class_id, self.school_id))
             old_class = self.cursor.fetchone()
             self.cursor.execute("""
-                SELECT c.classID, c.academic_year_id, ay.year
+                SELECT c.classID, c.academic_year_id, c.class_name,
+                       c.class_group_code, ay.year
                 FROM classes c
                 JOIN academic_years ay ON ay.id = c.academic_year_id
                     AND ay.school_id = c.school_id
@@ -443,17 +471,46 @@ class ClassManagementService:
             if new_year != old_year + 1:
                 raise PromotionError("The destination class must belong to the academic year immediately after the source year.")
 
-            self.cursor.execute("""
+            if progression_type == 'REPETITION':
+                source_class_name = str(old_class.get('class_name') or '').strip()
+                destination_class_name = str(new_class.get('class_name') or '').strip()
+                source_group_code = str(old_class.get('class_group_code') or '').strip()
+                destination_group_code = str(new_class.get('class_group_code') or '').strip()
+                if (
+                    not source_class_name
+                    or source_class_name.casefold() != destination_class_name.casefold()
+                    or not source_group_code
+                    or source_group_code.casefold() != destination_group_code.casefold()
+                ):
+                    raise PromotionError(
+                        "Grade repetition requires the same configured class name and class group in the next academic year."
+                    )
+
+            source_allocation_query = """
                 SELECT id, student_id
                 FROM class_allocation
                 WHERE class_id = %s AND is_current = TRUE AND school_id = %s
-                FOR UPDATE
-            """, (old_class_id, self.school_id))
+            """
+            source_allocation_params = [old_class_id, self.school_id]
+            if selected_student_ids is not None:
+                placeholders = ', '.join(['%s'] * len(selected_student_ids))
+                source_allocation_query += f" AND student_id IN ({placeholders})"
+                source_allocation_params.extend(selected_student_ids)
+            source_allocation_query += " FOR UPDATE"
+            self.cursor.execute(source_allocation_query, tuple(source_allocation_params))
             source_allocations = self.cursor.fetchall()
             if not source_allocations:
+                if selected_student_ids is not None:
+                    raise PromotionError("None of the selected students are currently allocated to the source class.")
                 raise PromotionError("The source class has no currently allocated students to promote.")
 
             student_ids = [allocation['student_id'] for allocation in source_allocations]
+            if selected_student_ids is not None:
+                found_student_ids = {str(student_id) for student_id in student_ids}
+                if any(student_id not in found_student_ids for student_id in selected_student_ids):
+                    raise PromotionError(
+                        "One or more selected students are no longer currently allocated to the source class. Reload the roster and try again."
+                    )
             self._assert_students_belong_to_school(student_ids)
             placeholders = ', '.join(['%s'] * len(student_ids))
             self.cursor.execute(
@@ -512,13 +569,27 @@ class ClassManagementService:
                 VALUES (%s, %s, %s, %s, CURDATE(), %s, %s, %s)
             """, (
                 batch_id, old_class_id, new_class_id, len(source_allocations),
-                promoted_by, notes, self.school_id,
+                promoted_by,
+                (
+                    f"Grade repetition: {notes}"
+                    if progression_type == 'REPETITION' and str(notes or '').strip()
+                    else 'Grade repetition'
+                    if progression_type == 'REPETITION'
+                    else notes
+                ),
+                self.school_id,
             ))
             self.connection.commit()
+            if progression_type == 'REPETITION':
+                return {
+                    'success': True,
+                    'students_repeated': len(source_allocations),
+                    'message': f"Repeated {len(source_allocations)} student(s) in the same configured grade.",
+                }
             return {
                 'success': True,
                 'students_promoted': len(source_allocations),
-                'message': f"Promoted {len(source_allocations)} students.",
+                'message': f"Promoted {len(source_allocations)} student(s).",
             }
         except Exception:
             self.connection.rollback()
@@ -1038,6 +1109,30 @@ class ClassManagementService:
             GROUP BY c.classID, c.display_name, c.class_group_code, c.stream_code
             ORDER BY c.display_name
         """, (year_id, self.school_id))
+        return self.cursor.fetchall()
+
+    def get_current_students_in_class(self, class_id: int) -> List[Dict]:
+        """Return a school-scoped current roster for the promotion selector."""
+        self.cursor.execute(
+            "SELECT classID FROM classes "
+            "WHERE classID = %s AND school_id = %s AND is_active = TRUE",
+            (class_id, self.school_id),
+        )
+        if not self.cursor.fetchone():
+            raise ValidationError("Class not found as an active class for the active school.")
+
+        self.cursor.execute("""
+            SELECT DISTINCT si.AdmNo AS student_id,
+                   CONCAT_WS(' ', NULLIF(TRIM(si.FName), ''),
+                                  NULLIF(TRIM(si.MName), ''),
+                                  NULLIF(TRIM(si.SName), '')) AS full_name
+            FROM class_allocation ca
+            JOIN studentinfo si ON si.AdmNo = ca.student_id
+                AND si.school_id = ca.school_id
+            WHERE ca.class_id = %s AND ca.is_current = TRUE
+              AND ca.school_id = %s
+            ORDER BY full_name, si.AdmNo
+        """, (class_id, self.school_id))
         return self.cursor.fetchall()
 
     def remove_student_from_class(self, allocation_id: int):

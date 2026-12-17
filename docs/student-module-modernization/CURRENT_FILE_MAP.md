@@ -10,7 +10,7 @@ Captured from the working tree on 2026-12-14 and amended for the authorized func
 
 - `templates/student_list.html` — directory.
 - `templates/admission_book.html` — admission register.
-- `templates/parents_register.html` — parents/guardians register.
+- `templates/parents_register.html` — parents/guardians register, bounded 50-guardian screen pages, filter-preserving navigation and explicit full-filtered-result print view.
 - `templates/student_profile.html` — student profile workspace.
 - `templates/student.html` — manual admission form.
 - `templates/edit_student.html` — edit form.
@@ -62,6 +62,7 @@ Captured from the working tree on 2026-12-14 and amended for the authorized func
 - `/admin/student/subjects/select`
 - `/admin/student/<student_id>/subjects`
 - `/api/class/<class_id>/add-students`
+- `/admin/get-students-by-class` — Classes-owned, admin-only current roster for selective progression.
 - `/api/student/<allocation_id>/subjects`
 - `/api/student/subjects/update`
 - `/api/class/remove-student/<allocation_id>`
@@ -70,7 +71,7 @@ Do not rename or alter these routes in the modernization.
 
 ## Related owner-module workflows
 
-- `blueprints/classes/routes.py` and `blueprints/classes/services.py` own academic-year placement, subject enrollment, bulk allocation and class promotion. Preserve `/api/class/<class_id>/add-students`, `/admin/classes/promote` and `/admin/get-classes-by-year`.
+- `blueprints/classes/routes.py`, `blueprints/classes/services.py` and `templates/promote_students.html` own academic-year placement, subject enrollment, bulk allocation and progression. `/admin/classes/promote` retains whole-class promotion as the default and supports selected learners plus explicit promotion/repetition; the service validates repetitions against configured class name/group. `/admin/get-students-by-class` supplies the admin-only roster. Preserve existing promotion/allocation URLs and the `/admin/get-classes-by-year` contract.
 - `class_allocation` and `classallocation` are the modern and legacy placement records. The modern schema has one allocation row per student and academic year; same-year class/stream movement therefore cannot retain multiple placement events without an approved additive history design.
 
 ## Tests and existing evidence
