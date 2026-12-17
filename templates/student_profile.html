@@ -3,17 +3,11 @@
 {% block title %}Student Profile: {{ student.FName }} {{ student.SName }} - School Management System{% endblock %}
 
 {% block content %}
-{% macro display_profile_value(value) -%}
-    {% if value is none or value|string|trim == '' or value|string|trim == '-' %}Not recorded{% else %}{{ value }}{% endif %}
+{% macro display_profile_value(value, missing_label='Not recorded') -%}
+    {% if value is none or value|string|trim == '' or value|string|trim == '-' %}{{ missing_label }}{% else %}{{ value }}{% endif %}
 {%- endmacro %}
 {% macro display_profile_date(value) -%}
-    {% if value is none or value == '' or value == '-' %}Not recorded
-    {% elif value.strftime is defined %}{{ value.strftime('%d %b %Y') }}
-    {% elif value|string|length >= 10 and (value|string)[4:5] == '-' and (value|string)[7:8] == '-' %}
-        {% set date_parts = (value|string)[:10].split('-') %}
-        {% set month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] %}
-        {% if date_parts[1]|int >= 1 and date_parts[1]|int <= 12 %}{{ date_parts[2] }} {{ month_names[date_parts[1]|int - 1] }} {{ date_parts[0] }}{% else %}{{ value }}{% endif %}
-    {% else %}{{ value }}{% endif %}
+    {{ format_profile_date(value) }}
 {%- endmacro %}
 <style>
     /* Dedicated Formal Print Sheet */
@@ -45,7 +39,7 @@
 </style>
 
 <!-- WEB UI STUDENT PROFILE -->
-<div class="print-hide student-page student-profile">
+<div class="print-hide student-page student-profile" data-active-profile-tab="{{ active_profile_tab or 'overview' }}">
     <!-- Breadcrumbs & Quick Action Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <nav class="flex text-sm text-gray-500" aria-label="Breadcrumb">
@@ -61,9 +55,21 @@
             <button type="button" onclick="window.print()" class="student-btn student-btn--secondary">
                 <i class="fas fa-print mr-1.5"></i> Print Official Record Sheet
             </button>
+            <a href="{{ url_for('students.print_admission_form', admno=student.AdmNo) }}"
+               class="student-btn student-btn--secondary">
+                <i class="fas fa-file-alt mr-1.5" aria-hidden="true"></i> Print Admission Form
+            </a>
+            {% if can_view_fees %}
+            <a href="{{ url_for('students.student_fee_statement', admno=student.AdmNo) }}"
+               class="student-btn student-btn--secondary">
+                <i class="fas fa-file-invoice-dollar mr-1.5" aria-hidden="true"></i> Fee Statement
+            </a>
+            {% endif %}
+            {% if can_edit_student %}
             <a href="{{ url_for('students.edit_student', admno=student.AdmNo) }}" class="student-btn student-btn--primary">
                 <i class="fas fa-edit mr-1.5"></i> Edit Profile
             </a>
+            {% endif %}
         </div>
     </div>
 
@@ -88,12 +94,15 @@
                         <div class="flex items-center justify-center gap-2 mt-2 flex-wrap">
                             <span class="text-blue-700 font-mono font-bold text-xs bg-blue-50 px-2.5 py-1 rounded-md border border-blue-100">#{{ student.AdmNo }}</span>
                             <span class="inline-flex items-center px-2.5 py-1 bg-slate-100 text-slate-700 rounded-md text-xs font-bold">
-                                <i class="fas fa-venus-mars mr-1 text-slate-400 text-[10px]"></i> {{ 'Male' if student.Sex == 'M' else ('Female' if student.Sex == 'F' else (student.Sex or 'N/A')) }}
+                                <i class="fas fa-venus-mars mr-1 text-slate-400 text-[10px]"></i> {{ 'Male' if student.Sex == 'M' else ('Female' if student.Sex == 'F' else display_profile_value(student.Sex)) }}
                             </span>
-                            {% if student.blocked == 'YES' %}
+                            {% set displayed_student_status = display_student_status(student.blocked) %}
+                            {% if displayed_student_status == 'Blocked' %}
                                 <span class="student-badge student-badge--danger">Blocked</span>
-                            {% else %}
+                            {% elif displayed_student_status == 'Active' %}
                                 <span class="student-badge student-badge--success">Active</span>
+                            {% else %}
+                                <span class="student-badge student-badge--neutral">{{ displayed_student_status }}</span>
                             {% endif %}
                         </div>
                     </div>
@@ -102,34 +111,40 @@
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Current Class</span>
                             <span class="font-bold text-gray-900 bg-blue-50 text-blue-800 px-2.5 py-1 rounded-lg border border-blue-100">
-                                {{ student.class_name or 'Unassigned' }} {{ '(' + student.stream + ')' if student.stream else '' }}
+                                {{ display_profile_value(student.class_name, 'Unassigned') }}{% if student.stream is not none and student.stream|string|trim not in ('', '-') %} ({{ student.stream }}){% endif %}
                             </span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Class Group</span>
                             <span class="font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-100">
-                                {{ student.class_group or 'N/A' }}
+                                {{ display_profile_value(student.class_group, 'Not assigned') }}
                             </span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Age</span>
                             <span class="font-bold text-gray-800">
-                                {{ student.age ~ ' yrs' if student.age is defined and student.age is not none else 'N/A' }}
+                                {{ student.age ~ ' yrs' if student.age is defined and student.age is not none else 'Not recorded' }}
                             </span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Category</span>
-                            <span class="font-bold text-gray-800">{{ student.category or 'Not recorded' }}</span>
+                            <span class="font-bold text-gray-800">{{ display_profile_value(student.category) }}</span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Transport Info</span>
                             <span class="font-bold text-indigo-700">
-                                {{ student.transport_info or ('Route #' ~ student.route_id if student.route_id else 'N/A') }}
+                                {% if student.transport_info is not none and student.transport_info|string|trim not in ('', '-') %}
+                                    {{ student.transport_info }}
+                                {% elif student.route_id %}
+                                    Route #{{ student.route_id }}
+                                {% else %}
+                                    No transport route
+                                {% endif %}
                             </span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Academic Year</span>
-                            <span class="font-bold text-gray-800">{{ student.thisYear if student.thisYear is defined and student.thisYear is not none and student.thisYear != '' else 'Not recorded' }}</span>
+                            <span class="font-bold text-gray-800">{{ display_profile_value(student.thisYear) }}</span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span class="text-gray-500">Admission Date</span>
@@ -137,10 +152,15 @@
                         </div>
                     </div>
 
+                    {% if can_manage_student_status %}
                     <div class="mt-6 pt-4 border-t border-gray-100">
-                        <form action="{{ url_for('students.toggle_student_status', admno=student.AdmNo) }}" method="POST">
+                        <form action="{{ url_for('students.toggle_student_status', admno=student.AdmNo) }}" method="POST" class="student-form">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            {% if student.blocked == 'YES' %}
+                            <label for="student-status-reason" class="block text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Reason for status change</label>
+                            <textarea id="student-status-reason" name="reason" rows="2" maxlength="500" required
+                                        class="w-full mb-2 text-xs"
+                                      placeholder="Brief administrative reason; avoid sensitive details"></textarea>
+                            {% if displayed_student_status == 'Blocked' %}
                                 <button type="submit" class="w-full py-2 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl hover:bg-emerald-100 font-semibold text-xs transition">
                                     <i class="fas fa-check-circle mr-1.5"></i> Activate Student Record
                                 </button>
@@ -151,6 +171,7 @@
                             {% endif %}
                         </form>
                     </div>
+                    {% endif %}
                 </div>
             </div>
 
@@ -160,27 +181,39 @@
         <div class="lg:col-span-2 space-y-6">
             <!-- Navigation Tabs Bar -->
             <div class="student-card student-profile-tabs" role="tablist" aria-label="Student profile sections">
-                <button type="button" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0" data-profile-tab="overview" id="tab-overview-btn" class="student-profile-tab">
+                <button type="button" role="tab" aria-selected="{{ 'true' if active_profile_tab == 'overview' else 'false' }}" aria-controls="tab-overview" tabindex="{{ '0' if active_profile_tab == 'overview' else '-1' }}" data-profile-tab="overview" id="tab-overview-btn" class="student-profile-tab">
                     <i class="fas fa-user mr-1.5"></i> Overview
                 </button>
-                <button type="button" role="tab" aria-selected="false" aria-controls="tab-academic" tabindex="-1" data-profile-tab="academic" id="tab-academic-btn" class="student-profile-tab">
+                <button type="button" role="tab" aria-selected="{{ 'true' if active_profile_tab == 'activity' else 'false' }}" aria-controls="tab-activity" tabindex="{{ '0' if active_profile_tab == 'activity' else '-1' }}" data-profile-tab="activity" id="tab-activity-btn" class="student-profile-tab">
+                    <i class="fas fa-clock-rotate-left mr-1.5"></i> Activity
+                </button>
+                <button type="button" role="tab" aria-selected="{{ 'true' if active_profile_tab == 'academic' else 'false' }}" aria-controls="tab-academic" tabindex="{{ '0' if active_profile_tab == 'academic' else '-1' }}" data-profile-tab="academic" id="tab-academic-btn" class="student-profile-tab">
                     <i class="fas fa-graduation-cap mr-1.5"></i> Academic
                 </button>
-                <button type="button" role="tab" aria-selected="false" aria-controls="tab-fees" tabindex="-1" data-profile-tab="fees" id="tab-fees-btn" class="student-profile-tab">
+                {% if can_view_attendance %}
+                <button type="button" role="tab" aria-selected="{{ 'true' if active_profile_tab == 'attendance' else 'false' }}" aria-controls="tab-attendance" tabindex="{{ '0' if active_profile_tab == 'attendance' else '-1' }}" data-profile-tab="attendance" id="tab-attendance-btn" class="student-profile-tab">
+                    <i class="fas fa-clipboard-check mr-1.5 text-amber-600"></i> Attendance
+                </button>
+                {% endif %}
+                {% if can_view_fees %}
+                <button type="button" role="tab" aria-selected="{{ 'true' if active_profile_tab == 'fees' else 'false' }}" aria-controls="tab-fees" tabindex="{{ '0' if active_profile_tab == 'fees' else '-1' }}" data-profile-tab="fees" id="tab-fees-btn" class="student-profile-tab">
                     <i class="fas fa-file-invoice-dollar mr-1.5 text-emerald-600"></i> Fee Statement
                 </button>
-                <button type="button" role="tab" aria-selected="false" aria-controls="tab-uniform" tabindex="-1" data-profile-tab="uniform" id="tab-uniform-btn" class="student-profile-tab">
+                {% endif %}
+                {% if can_view_uniforms %}
+                <button type="button" role="tab" aria-selected="{{ 'true' if active_profile_tab == 'uniform' else 'false' }}" aria-controls="tab-uniform" tabindex="{{ '0' if active_profile_tab == 'uniform' else '-1' }}" data-profile-tab="uniform" id="tab-uniform-btn" class="student-profile-tab">
                     <i class="fas fa-shirt mr-1.5 text-indigo-600"></i> Uniforms
                 </button>
-                <button type="button" role="tab" aria-selected="false" aria-controls="tab-subjects" tabindex="-1" data-profile-tab="subjects" id="tab-subjects-btn" class="student-profile-tab">
+                {% endif %}
+                <button type="button" role="tab" aria-selected="{{ 'true' if active_profile_tab == 'subjects' else 'false' }}" aria-controls="tab-subjects" tabindex="{{ '0' if active_profile_tab == 'subjects' else '-1' }}" data-profile-tab="subjects" id="tab-subjects-btn" class="student-profile-tab">
                     <i class="fas fa-book-open mr-1.5 text-purple-600"></i> Subjects
                 </button>
-                <button type="button" role="tab" aria-selected="false" aria-controls="tab-exams" tabindex="-1" data-profile-tab="exams" id="tab-exams-btn" class="student-profile-tab">
+                <button type="button" role="tab" aria-selected="{{ 'true' if active_profile_tab == 'exams' else 'false' }}" aria-controls="tab-exams" tabindex="{{ '0' if active_profile_tab == 'exams' else '-1' }}" data-profile-tab="exams" id="tab-exams-btn" class="student-profile-tab">
                     <i class="fas fa-chart-line mr-1.5 text-red-600"></i> Exams
                 </button>
             </div>
 
-            <div id="tab-overview" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-overview-btn" tabindex="0">
+            <div id="tab-overview" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-overview-btn" tabindex="0" {% if active_profile_tab != 'overview' %}hidden{% endif %}>
                 <div class="student-card student-profile-detail p-4 mb-4">
                     <h3 class="font-bold text-gray-900 text-sm mb-4 flex items-center">
                         <i class="fas fa-users text-blue-600 mr-2"></i> Parent & Guardian Information
@@ -220,7 +253,7 @@
                         <a href="{{ url_for('students.student_profile', admno=sib.AdmNo) }}" class="flex items-center justify-between p-2.5 bg-gray-50 border border-gray-200 rounded-xl hover:bg-blue-50 hover:border-blue-200 transition">
                             <div>
                                 <div class="font-bold text-xs text-gray-900">{{ sib.FName }} {{ sib.LName or sib.SName or '' }}</div>
-                                <div class="text-[10px] text-gray-500">{{ sib.class_name or 'N/A' }}</div>
+                                <div class="text-[10px] text-gray-500">{{ sib.class_name or 'Not assigned' }}</div>
                             </div>
                             <span class="font-mono text-xs font-bold text-blue-600">#{{ sib.AdmNo }}</span>
                         </a>
@@ -230,10 +263,81 @@
                     <p class="text-xs text-gray-400 italic">No other enrolled siblings detected for this guardian phone number.</p>
                     {% endif %}
                 </div>
+                {% if can_manage_student_status %}
+                <details class="student-card student-profile-detail p-4 mt-4">
+                    <summary class="font-bold text-gray-900 text-sm cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
+                        <i class="fas fa-clock-rotate-left text-amber-600 mr-2" aria-hidden="true"></i>
+                        Student Status History
+                        <span class="text-xs font-normal text-gray-500">({{ status_history|length }} recent)</span>
+                    </summary>
+                    {% if status_history %}
+                    <ol class="mt-3 space-y-2">
+                        {% for event in status_history %}
+                        <li class="border-l-2 border-blue-200 pl-3 py-1">
+                            <div class="flex flex-wrap items-center gap-2 text-xs">
+                                <span class="font-semibold text-gray-900">{{ event.previous_status|title }} → {{ event.new_status|title }}</span>
+                                <time class="text-gray-500">{{ display_profile_date(event.effective_at) }}</time>
+                                <span class="text-gray-500">Officer #{{ event.changed_by }}</span>
+                            </div>
+                            <p class="text-xs text-gray-700 mt-1">{{ event.reason }}</p>
+                        </li>
+                        {% endfor %}
+                    </ol>
+                    {% else %}
+                    <p class="text-xs text-gray-500 mt-2">No status changes have been recorded since lifecycle history tracking began.</p>
+                    {% endif %}
+                </details>
+                {% endif %}
+            </div>
+
+            <div id="tab-activity" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-activity-btn" tabindex="0" {% if active_profile_tab != 'activity' %}hidden{% endif %}>
+                <div class="student-card">
+                    <div class="border-b border-gray-100 pb-3 mb-4">
+                        <h3 class="font-bold text-gray-900 text-sm">Student Activity Timeline</h3>
+                        <p class="text-xs text-gray-500 mt-1">Dated events from existing student, academic and authorized module records.</p>
+                    </div>
+                    {% if activity_timeline %}
+                    <p class="text-[11px] text-gray-500 mb-3">Showing up to 50 of the latest dated events already loaded for this profile.</p>
+                    <ol class="space-y-3" aria-label="Recent student activity">
+                        {% for event in activity_timeline %}
+                        <li class="relative border-l-2 border-blue-100 pl-4 pb-2">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <time class="text-[11px] text-gray-500" datetime="{{ event.occurred_at.isoformat() }}">{{ display_profile_date(event.occurred_at) }}</time>
+                                <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">{{ event.source }}</span>
+                            </div>
+                            <h4 class="mt-1 text-sm font-semibold text-gray-900">{{ event.title }}</h4>
+                            {% if event.details %}<p class="mt-0.5 text-xs text-gray-600">{{ event.details }}</p>{% endif %}
+                            {% if event.reference or event.amount is not none %}
+                            <div class="mt-1 flex flex-wrap items-center gap-x-3 text-xs">
+                                {% if event.reference %}<span class="font-mono text-gray-500">Ref: {{ event.reference }}</span>{% endif %}
+                                {% if event.amount is not none %}<span class="font-semibold text-gray-800">KES {{ event.amount|currency }}</span>{% endif %}
+                            </div>
+                            {% endif %}
+                            <div class="mt-1 flex flex-wrap gap-3 text-xs font-semibold">
+                                {% if event.source == 'Fees' and can_view_fees %}
+                                <a class="text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" href="{{ url_for('students.student_fee_statement', admno=student.AdmNo) }}">Open fee statement</a>
+                                {% elif event.source == 'Uniforms' and event.reference and can_view_uniforms %}
+                                <a class="text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" href="{{ url_for('inventory.receipt', receipt_no=event.reference) }}">Open issuance receipt</a>
+                                {% elif event.source == 'Attendance' %}
+                                <a class="text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" href="{{ url_for('attendance.attendance_dashboard') }}">Open Attendance</a>
+                                {% elif event.source == 'Academics' %}
+                                <a class="text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" href="{{ url_for('students.student_profile', admno=student.AdmNo, profile_tab='academic') }}">Open academic history</a>
+                                {% endif %}
+                            </div>
+                        </li>
+                        {% endfor %}
+                    </ol>
+                    {% else %}
+                    <div class="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-4 py-5 text-center">
+                        <p class="text-sm font-medium text-gray-700">No dated activity is available for this student.</p>
+                        <p class="text-xs text-gray-500 mt-1">The timeline uses recorded history only and does not infer or create past events.</p>
+                    </div>
+                    {% endif %}
+                </div>
             </div>
 
             <!-- Tab 1: Academic History -->
-            <div id="tab-academic" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-academic-btn" tabindex="0" hidden>
+            <div id="tab-academic" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-academic-btn" tabindex="0" {% if active_profile_tab != 'academic' %}hidden{% endif %}>
                 <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Class Allocations & History</h3>
                     {% if academic_history %}
@@ -245,12 +349,20 @@
                                     {{ record.thisYear|string|last }}
                                 </div>
                                 <div>
-                                    <div class="font-bold text-xs text-gray-900">{{ record.class_name }}</div>
-                                    <div class="text-[10px] text-gray-500">{{ record.class_group or 'Standard' }}</div>
+                                    {% if record.history_type == 'movement' %}
+                                    <div class="font-bold text-xs text-gray-900">Class moved</div>
+                                    <div class="text-xs text-gray-700">{{ display_profile_value(record.from_class_name, 'Unassigned') }} <span aria-hidden="true">→</span> {{ display_profile_value(record.to_class_name, 'Unassigned') }}</div>
+                                    {% else %}
+                                    <div class="font-bold text-xs text-gray-900">{{ display_profile_value(record.class_name, 'Unassigned') }}</div>
+                                    {% endif %}
+                                    <div class="text-[10px] text-gray-500">{{ display_profile_value(record.class_group, 'Standard') }}</div>
+                                    {% if record.reason is not none and record.reason|string|trim not in ('', '-') %}
+                                    <div class="text-[10px] text-gray-500 mt-1">Reason: {{ display_profile_value(record.reason) }}</div>
+                                    {% endif %}
                                 </div>
                             </div>
                             <div class="text-right text-xs">
-                                <span class="font-bold text-gray-900 block">{{ record.thisYear }}</span>
+                                    <span class="font-bold text-gray-900 block">{{ display_profile_value(record.thisYear) }}</span>
                                 <span class="text-gray-400 text-[10px]">{{ display_profile_date(record.AllcDate) }}</span>
                             </div>
                         </div>
@@ -262,8 +374,86 @@
                 </div>
             </div>
 
-            <!-- Tab 2: Fees -->
-            <div id="tab-fees" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-fees-btn" tabindex="0" hidden>
+            <!-- Tab 2: Attendance -->
+            {% if can_view_attendance %}
+            <div id="tab-attendance" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-attendance-btn" tabindex="0" {% if active_profile_tab != 'attendance' %}hidden{% endif %}>
+                <div class="student-card space-y-4">
+                    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-gray-100 pb-3">
+                        <div>
+                            <h3 class="font-bold text-gray-900 text-sm">Recorded Attendance</h3>
+                            <p class="text-xs text-gray-500 mt-1">Student attendance records from the Attendance module.</p>
+                        </div>
+                        <a href="{{ url_for('attendance.attendance_dashboard') }}" class="text-xs font-semibold text-blue-700 hover:underline">
+                            Open Attendance <i class="fas fa-arrow-up-right-from-square ml-1" aria-hidden="true"></i>
+                        </a>
+                    </div>
+
+                    <form method="get" action="{{ url_for('students.student_profile', admno=student.AdmNo) }}" class="student-form grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+                        <input type="hidden" name="profile_tab" value="attendance">
+                        <label class="block text-xs font-semibold text-gray-600">
+                            From
+                            <input type="date" name="attendance_start_date" value="{{ attendance_start_date }}" class="mt-1 block w-full rounded-lg border px-3 py-2" aria-label="Attendance start date">
+                        </label>
+                        <label class="block text-xs font-semibold text-gray-600">
+                            To
+                            <input type="date" name="attendance_end_date" value="{{ attendance_end_date }}" class="mt-1 block w-full rounded-lg border px-3 py-2" aria-label="Attendance end date">
+                        </label>
+                        <div class="flex gap-2">
+                            <button type="submit" class="student-btn student-btn--primary">Filter</button>
+                            <a href="{{ url_for('students.student_profile', admno=student.AdmNo, profile_tab='attendance') }}" class="student-btn student-btn--secondary">Clear</a>
+                        </div>
+                    </form>
+                    <p class="text-[11px] text-gray-500">Leave both dates blank to include all recorded attendance. Counts include saved entries only; dates without a saved entry are not counted as present.</p>
+                    {% if attendance_filter_error %}
+                    <p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="alert">{{ attendance_filter_error }}</p>
+                    {% endif %}
+
+                    {% if attendance_data.total_records %}
+                    <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                        {% for status, count in attendance_data.counts.items() %}
+                        <div class="rounded-lg border px-3 py-2 {% if status == 'present' %}border-emerald-200 bg-emerald-50{% elif status == 'absent' %}border-rose-200 bg-rose-50{% elif status == 'late' %}border-amber-200 bg-amber-50{% elif status == 'excused' %}border-blue-200 bg-blue-50{% else %}border-slate-200 bg-slate-50{% endif %}">
+                            <span class="block text-[10px] uppercase tracking-wide text-gray-500">{{ status|replace('_', ' ')|title }}</span>
+                            <span class="text-base font-bold text-gray-900">{{ count }}</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <p class="text-[11px] text-gray-500">Showing up to 30 most recent entries; status totals cover the full selected date range.</p>
+                    <div class="overflow-x-auto rounded-lg border border-gray-200">
+                        <table class="student-table w-full text-left text-xs">
+                            <caption class="sr-only">Recorded attendance history for {{ student.FName }} {{ student.SName }}</caption>
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th scope="col">Date</th>
+                                    <th scope="col">Class</th>
+                                    <th scope="col">Status</th>
+                                    <th scope="col">Remarks</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for record in attendance_data.records %}
+                                <tr>
+                                    <td>{{ display_profile_date(record.attendance_date) }}</td>
+                                    <td>{{ display_profile_value(record.class_name) }}</td>
+                                    <td><span class="student-badge {% if record.status == 'present' %}student-badge--success{% elif record.status == 'absent' %}student-badge--danger{% elif record.status == 'late' %}student-badge--warning{% else %}student-badge--neutral{% endif %}">{{ (record.status or 'Not recorded')|title }}</span></td>
+                                    <td>{{ display_profile_value(record.remarks) }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    {% else %}
+                    <div class="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-4 py-5 text-center">
+                        <p class="text-sm font-medium text-gray-700">No saved attendance entries{% if attendance_start_date or attendance_end_date %} for this date range{% endif %}.</p>
+                        <p class="text-xs text-gray-500 mt-1">Attendance remains managed in the existing Attendance module.</p>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+            {% endif %}
+
+            {% if can_view_fees %}
+            <!-- Tab 3: Fees -->
+            <div id="tab-fees" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-fees-btn" tabindex="0" {% if active_profile_tab != 'fees' %}hidden{% endif %}>
                 <div class="student-card p-4 space-y-4">
                     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-gray-100 pb-4">
                         <div>
@@ -313,8 +503,8 @@
                                     {% for term_rec in termly_fee_statement %}
                                     <tr class="student-row hover:bg-gray-50 transition">
                                         <td class="p-3" data-label="Academic Period">
-                                            <span class="font-bold text-gray-900 block">{{ term_rec.academic_year or 'Year' }}</span>
-                                            <span class="text-[10px] font-semibold text-blue-600">Term {{ term_rec.term_number or '-' }}</span>
+                                            <span class="font-bold text-gray-900 block">{{ display_profile_value(term_rec.academic_year) }}</span>
+                                            <span class="text-[10px] font-semibold text-blue-600">Term {{ display_profile_value(term_rec.term_number) }}</span>
                                         </td>
                                         <td class="p-3 text-right font-medium text-gray-900" data-label="Billed / Charges">
                                             KES {{ ((term_rec.charges or 0) + (term_rec.debits or 0))|currency }}
@@ -354,9 +544,9 @@
                                 <tbody class="divide-y divide-gray-100">
                                     {% for fee in fee_history %}
                                     <tr class="student-row">
-                                        <td class="p-3 font-mono font-bold text-blue-700" data-label="Receipt #">{{ fee.rcptno or fee.receipt_no or '-' }}</td>
+                                        <td class="p-3 font-mono font-bold text-blue-700" data-label="Receipt #">{{ display_profile_value(fee.rcptno or fee.receipt_no) }}</td>
                                         <td class="p-3 text-gray-600" data-label="Date">{{ display_profile_date(fee.date_of_payment or fee.date) }}</td>
-                                        <td class="p-3 font-medium text-gray-700" data-label="Mode">{{ fee.payment_mode or 'Cash' }}</td>
+                                        <td class="p-3 font-medium text-gray-700" data-label="Mode">{{ display_profile_value(fee.payment_mode) }}</td>
                                         <td class="p-3 font-bold text-emerald-700 text-right" data-label="Amount">KES {{ (fee.amount_paid or fee.amount or 0)|currency }}</td>
                                     </tr>
                                     {% endfor %}
@@ -369,9 +559,11 @@
                     </div>
                 </div>
             </div>
+            {% endif %}
 
-            <!-- Tab 3: Uniforms -->
-            <div id="tab-uniform" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-uniform-btn" tabindex="0" hidden>
+            {% if can_view_uniforms %}
+            <!-- Tab 4: Uniforms -->
+            <div id="tab-uniform" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-uniform-btn" tabindex="0" {% if active_profile_tab != 'uniform' %}hidden{% endif %}>
                 <div class="student-card">
                     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
                         <div>
@@ -418,9 +610,10 @@
                     {% endif %}
                 </div>
             </div>
+            {% endif %}
 
-            <!-- Tab 4: Subjects -->
-            <div id="tab-subjects" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-subjects-btn" tabindex="0" hidden>
+            <!-- Tab 5: Subjects -->
+            <div id="tab-subjects" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-subjects-btn" tabindex="0" {% if active_profile_tab != 'subjects' %}hidden{% endif %}>
                 <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Enrolled Academic Subjects</h3>
                     {% if subjects %}
@@ -441,8 +634,8 @@
                 </div>
             </div>
 
-            <!-- Tab 5: Exams -->
-            <div id="tab-exams" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-exams-btn" tabindex="0" hidden>
+            <!-- Tab 6: Exams -->
+            <div id="tab-exams" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-exams-btn" tabindex="0" {% if active_profile_tab != 'exams' %}hidden{% endif %}>
                 <div class="student-card">
                     <h3 class="font-bold text-gray-900 text-sm mb-4">Exam Performance Summary</h3>
                     {% if exam_summaries %}
@@ -456,6 +649,9 @@
                             <div class="text-right">
                                 <span class="font-bold text-blue-700 block">Mean: {{ "%.1f"|format(ex.mean_mark) }}%</span>
                                 <span class="px-2 py-0.5 bg-blue-100 text-blue-800 font-bold rounded text-[10px]">{{ ex.mean_grade }}</span>
+                                {% if ex.report_url %}
+                                <a href="{{ ex.report_url }}" class="block mt-2 text-blue-700 hover:text-blue-900 underline underline-offset-2 font-semibold" aria-label="View {{ ex.exam_name }} report card">View report card</a>
+                                {% endif %}
                             </div>
                         </div>
                         {% endfor %}
@@ -473,9 +669,9 @@
 <div class="print-student-sheet">
     <div style="border-bottom: 2px solid #1e3a8a; padding-bottom: 10px; margin-bottom: 15px;" class="flex justify-between items-start">
         <div>
-            <h1 style="font-size: 16pt; font-weight: bold; color: #1e3a8a; margin: 0;">SCHOOL MANAGEMENT SYSTEM</h1>
+            <h1 style="font-size: 16pt; font-weight: bold; color: #1e3a8a; margin: 0;">{{ school.school_name if school is defined and school and school.school_name else 'SCHOOL MANAGEMENT SYSTEM' }}</h1>
             <h2 style="font-size: 12pt; font-weight: bold; margin: 4px 0 0 0;">OFFICIAL STUDENT CUMULATIVE RECORD SHEET</h2>
-            <p style="font-size: 8pt; color: #475569; margin: 2px 0 0 0;">Generated on: {{ now.strftime('%Y-%m-%d %H:%M') if now is defined and now and now.strftime is defined else '' }}</p>
+            <p style="font-size: 8pt; color: #475569; margin: 2px 0 0 0;">Generated on: {{ display_profile_date(now) if now is defined and now else '' }}</p>
         </div>
         <div style="text-align: right; font-size: 8pt; color: #475569;">
             <p style="font-weight: bold; margin: 0;">OFFICIAL FILE RECORD</p>
@@ -492,15 +688,15 @@
         </tr>
         <tr>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Gender:</td>
-            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ 'Male' if student.Sex == 'M' else ('Female' if student.Sex == 'F' else 'Not recorded') }}</td>
+            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ 'Male' if student.Sex == 'M' else ('Female' if student.Sex == 'F' else display_profile_value(student.Sex)) }}</td>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Class / Stream:</td>
-            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.class_name or 'Unassigned' }} {{ '(' + student.stream + ')' if student.stream else '' }}</td>
+            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ display_profile_value(student.class_name, 'Unassigned') }}{% if student.stream is not none and student.stream|string|trim not in ('', '-') %} ({{ student.stream }}){% endif %}</td>
         </tr>
         <tr>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Date of Birth:</td>
-            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.DoB or 'N/A' }}</td>
+            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ display_profile_date(student.DoB) }}</td>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Category:</td>
-            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ student.category or 'Not recorded' }}</td>
+            <td style="padding: 6px; border: 1px solid #cbd5e1;">{{ display_profile_value(student.category) }}</td>
         </tr>
         <tr>
             <td style="padding: 6px; border: 1px solid #cbd5e1; background-color: #f8fafc; font-weight: bold;">Guardian Name:</td>
@@ -516,6 +712,7 @@
         </tr>
     </table>
 
+    {% if can_view_fees %}
     <h3 style="font-size: 10pt; font-weight: bold; border-bottom: 1px solid #000; padding-bottom: 3px; margin: 12px 0 8px 0;">FINANCIAL SUMMARY STATEMENT</h3>
     <table style="width: 100%; border-collapse: collapse; margin-bottom: 15px; font-size: 8.5pt;">
         <tr style="background-color: #f1f5f9;">
@@ -529,6 +726,7 @@
             <td style="padding: 5px; border: 1px solid #cbd5e1; font-weight: bold;">KES {{ outstanding_balance|currency }}</td>
         </tr>
     </table>
+    {% endif %}
 
     <div style="margin-top: 30px; display: flex; justify-content: space-between; font-size: 8.5pt;">
         <div>
@@ -546,7 +744,7 @@
     const profile = document.querySelector('.student-profile');
     const tabList = profile && profile.querySelector('.student-profile-tabs');
 
-    function activateStudentProfileTab(tabId, moveFocus = false) {
+    function activateStudentProfileTab(tabId, moveFocus = false, updateUrl = false) {
         if (!profile) return;
         const selectedButton = profile.querySelector(`[data-profile-tab="${tabId}"]`);
         const selectedPanel = profile.querySelector(`#tab-${tabId}`);
@@ -561,13 +759,21 @@
             panel.hidden = panel !== selectedPanel;
         });
 
+        if (updateUrl && window.history && window.history.replaceState) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('profile_tab', tabId);
+            window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+        }
+
         if (moveFocus) selectedButton.focus();
     }
 
     if (tabList) {
         tabList.addEventListener('click', event => {
             const button = event.target.closest('[role="tab"][data-profile-tab]');
-            if (button && tabList.contains(button)) activateStudentProfileTab(button.dataset.profileTab);
+            if (button && tabList.contains(button)) {
+                activateStudentProfileTab(button.dataset.profileTab, false, true);
+            }
         });
 
         tabList.addEventListener('keydown', event => {
@@ -584,8 +790,16 @@
             else return;
 
             event.preventDefault();
-            activateStudentProfileTab(buttons[nextIndex].dataset.profileTab, true);
+            activateStudentProfileTab(buttons[nextIndex].dataset.profileTab, true, true);
         });
     }
+
+    window.addEventListener('popstate', () => {
+        const url = new URL(window.location.href);
+        const requestedTab = url.searchParams.get('profile_tab') || 'overview';
+        activateStudentProfileTab(requestedTab);
+    });
+
+    activateStudentProfileTab(profile && profile.dataset.activeProfileTab || 'overview');
 </script>
 {% endblock %}

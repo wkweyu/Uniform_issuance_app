@@ -116,6 +116,26 @@ def _find_executed_query(connection, sql_fragment):
     raise AssertionError(f'No executed query contained {sql_fragment!r}')
 
 
+def test_legacy_inventory_adjust_stock_can_defer_commit_for_parent_transaction():
+    connection = RecordingConnection(responses=[
+        ('one', {'current_stock': 8, 'item_id': 11}),
+    ])
+    service = InventoryService(connection, school_id=64)
+
+    InventoryService.adjust_stock.__wrapped__(
+        service, 'Blazer', 2, 'ISSUANCE', 10, 'Issued to 1001', 'UNI-1001', commit=False,
+    )
+
+    assert connection.commit_calls == 0
+    assert len(connection.cursor_obj.executed) == 3
+    update_query, update_params = connection.cursor_obj.executed[1]
+    movement_query, movement_params = connection.cursor_obj.executed[2]
+    assert 'UPDATE item_stock SET current_stock' in update_query
+    assert update_params == (6, 11, 64)
+    assert 'INSERT INTO stock_movements' in movement_query
+    assert movement_params == (11, 'ISSUANCE', 2, 8, 6, 'UNI-1001', 'Issued to 1001', 10, 64)
+
+
 def test_finance_service_scopes_trial_balance_and_income_statement_reads_to_school():
     connection = RecordingConnection(
         responses=[
@@ -2135,6 +2155,7 @@ def test_fees_service_class_correction_replaces_invoice_and_updates_both_allocat
         ('one', {'id': 81, 'is_locked': 0}),
         ('all', [{'id': 101, 'votehead_id': 4, 'amount': Decimal('1000.00')}]),
         ('all', [{'votehead_id': 4, 'amount': Decimal('1200.00')}]),
+        ('one', {'year': 2026}),
         ('one', {'allocationID': 71}),
         ('all', [
             {'id': 101, 'type': 'CHARGE', 'amount': Decimal('1000.00'), 'description': 'Original invoice'},
@@ -2161,6 +2182,17 @@ def test_fees_service_class_correction_replaces_invoice_and_updates_both_allocat
         'update class_allocation set class_id' in query.lower() and params == (18, 41, 55)
         for query, params in connection.cursor_obj.executed
     )
+    legacy_lookup_query, legacy_lookup_params = next(
+        (query, params) for query, params in connection.cursor_obj.executed
+        if 'from classallocation' in query.lower() and 'thisyear = %s' in query.lower()
+    )
+    assert legacy_lookup_params == (1001, 2026, 55)
+    year_lookup_query, year_lookup_params = _find_executed_query(
+        connection, 'select year from academic_years'
+    )
+    assert year_lookup_params == (4, 55)
+    assert 'from academic_years' in year_lookup_query.lower()
+    assert 'thisyear = %s' in legacy_lookup_query.lower()
     assert any(
         'update classallocation set classid' in query.lower() and params == (18, 71, 55)
         for query, params in connection.cursor_obj.executed
@@ -2171,6 +2203,13 @@ def test_fees_service_class_correction_replaces_invoice_and_updates_both_allocat
     )
     assert 'previous_class_id, new_class_id' in audit_query.lower()
     assert audit_params[11:15] == (17, 18, 'A', 'B')
+    movement_query, movement_params = _find_executed_query(
+        connection, 'insert into student_class_movement_history'
+    )
+    assert 'student_class_movement_history' in movement_query.lower()
+    assert movement_params == (
+        55, '1001', 4, 17, 18, 'fee_invoice_replacement', 'Corrected class stream', 9,
+    )
 
 
 def test_fees_service_rejects_class_correction_target_outside_active_school():
@@ -3251,9 +3290,18 @@ def test_inventory_service_scopes_student_and_receipt_register_reads_to_school()
 
     assert student_params == ('1001', 64)
     assert 'ca.school_id = si.school_id' in student_query
-    assert 'c.school_id = si.school_id' in student_query
-    assert 'cgs.school_id = si.school_id' in student_query
+    assert 'modern_ca.school_id = c_current.school_id' in student_query
+    assert 'legacy_ca.school_id = si.school_id' in student_query
     assert 'where si.admno = %s and si.school_id = %s' in student_query.lower()
+    assert 'left join class_allocation modern_ca' in student_query.lower()
+    assert 'ca.is_current = true' in student_query.lower()
+    assert 'left join classallocation legacy_ca' in student_query.lower()
+    assert 'left join class_group_settings cgs_current' in student_query.lower()
+    assert 'left join class_group_settings cgs_legacy' in student_query.lower()
+    assert 'cgs_current.name' in student_query.lower()
+    assert 'cgs_legacy.name' in student_query.lower()
+    assert 'cgs_current.school_id = si.school_id' in student_query.lower()
+    assert 'cgs_legacy.school_id = si.school_id' in student_query.lower()
 
     assert receipts_params == [64, '2026-01-01', '2026-01-31']
     assert 'ur.school_id = si.school_id' in receipts_query
@@ -3285,6 +3333,57 @@ def test_inventory_service_scopes_class_group_and_item_name_reference_reads_to_s
     assert 'from uniform_prices where school_id = %s' in items_query.lower()
 
 
+def test_inventory_service_loads_issuance_catalog_and_school_stock_in_one_query():
+    connection = RecordingConnection(responses=[
+        ('all', [{
+            'item_name': 'Cardigan', 'price': Decimal('1600.00'),
+            'item_id': 24, 'current_stock': 98,
+        }]),
+    ])
+    service = InventoryService(connection, school_id=64)
+
+    items = service.get_uniform_issuance_items('Grade 1-3')
+
+    assert items == [{
+        'item_name': 'Cardigan', 'price': Decimal('1600.00'),
+        'item_id': 24, 'current_stock': 98,
+    }]
+    query, params = connection.cursor_obj.executed[0]
+    assert 'left join item_stock ist' in query.lower()
+    assert 'convert(ist.item_name using utf8mb4) collate utf8mb4_unicode_ci' in query.lower()
+    assert 'convert(up.item_name using utf8mb4) collate utf8mb4_unicode_ci' in query.lower()
+    assert 'ist.school_id = up.school_id' in query.lower()
+    assert 'left join class_group_settings cgs' in query.lower()
+    assert 'cgs.school_id = up.school_id' in query.lower()
+    assert 'convert(cgs.name using utf8mb4) collate utf8mb4_unicode_ci' in query.lower()
+    assert 'convert(cgs.code using utf8mb4) collate utf8mb4_unicode_ci' in query.lower()
+    assert 'convert(up.class_group using utf8mb4) collate utf8mb4_unicode_ci' in query.lower()
+    assert 'where up.school_id = %s' in query.lower()
+    assert params == ('Grade 1-3', 'Grade 1-3', 64, 'Grade 1-3')
+
+
+def test_inventory_service_prefers_configured_group_name_when_legacy_code_price_duplicates_item():
+    connection = RecordingConnection(responses=[
+        ('all', [
+            {
+                'item_name': 'Cardigan', 'configured_group': 'Grade 1-3',
+                'price': Decimal('1600.00'), 'item_id': 24, 'current_stock': 98,
+            },
+            {
+                'item_name': 'Cardigan', 'configured_group': 'G1-3',
+                'price': Decimal('1500.00'), 'item_id': 24, 'current_stock': 98,
+            },
+        ]),
+    ])
+    service = InventoryService(connection, school_id=64)
+
+    items = service.get_uniform_issuance_items('Grade 1-3')
+
+    assert len(items) == 1
+    assert items[0]['configured_group'] == 'Grade 1-3'
+    assert items[0]['price'] == Decimal('1600.00')
+
+
 def test_inventory_service_rejects_issuance_for_foreign_student_before_stock_mutation():
     connection = RecordingConnection(
         responses=[
@@ -3310,6 +3409,72 @@ def test_inventory_service_rejects_issuance_for_foreign_student_before_stock_mut
     assert 'where si.admno = %s and si.school_id = %s' in query.lower()
 
 
+def test_fees_service_posts_uniform_charge_to_legacy_and_modern_ledgers():
+    connection = RecordingConnection(responses=[
+        ('one', {'AdmNo': '1001'}),  # student tenant validation
+        ('one', {'id': 14}),  # academic year tenant validation
+        ('one', {'id': 7}),  # term/year tenant validation
+        ('one', {'AdmNo': '1001'}),  # lock student for ledger serialization
+        ('one', {'id': 23}),  # configured Uniform votehead
+        ('one', {'amount': Decimal('500.00')}),  # current legacy debit
+        ('one', {'balance_after': Decimal('1700.00')}),  # current fee ledger balance
+        ('all', []),  # ledger balance recalculation
+    ])
+    service = FeesService(connection, school_id=64)
+
+    ledger_id = service.post_uniform_issuance_charge(
+        admno='1001', year_id=14, term_id=7, academic_year=2026,
+        term_number=1, amount=Decimal('1200.00'), receipt_no='UNI-1001',
+        user_id=10, manage_transaction=False,
+    )
+
+    assert ledger_id == 0
+    debit_query, debit_params = _find_executed_query(connection, 'UPDATE fodebit')
+    assert 'school_id = %s' in debit_query
+    assert debit_params == (Decimal('1700.00'), '1001', 2026, 1, 64)
+    ledger_query, ledger_params = _find_executed_query(connection, 'INSERT INTO fee_ledger')
+    assert 'votehead_id' in ledger_query and 'school_id' in ledger_query
+    assert "'charge'" in ledger_query.lower()
+    assert ledger_params == (
+        '1001', 14, 7, 23, Decimal('1200.00'), Decimal('2900.00'),
+        'Uniform Issuance: UNI-1001', 'UNI-1001', 10, 64,
+    )
+    assert connection.begin_calls == 0
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 0
+
+
+def test_fees_service_preserves_uniform_billing_when_votehead_is_not_configured():
+    connection = RecordingConnection(responses=[
+        ('one', {'AdmNo': '1001'}),
+        ('one', {'id': 14}),
+        ('one', {'id': 7}),
+        ('one', {'AdmNo': '1001'}),
+        ('one', None),  # no active Uniform votehead in this school
+        ('one', None),  # no matching fodebit row
+        ('one', {'balance_after': Decimal('0.00')}),
+        ('all', []),
+    ])
+    service = FeesService(connection, school_id=64)
+
+    service.post_uniform_issuance_charge(
+        admno='1001', year_id=14, term_id=7, academic_year=2026,
+        term_number=2, amount=Decimal('350.00'), receipt_no='UNI-1002',
+        user_id=10, manage_transaction=False,
+    )
+
+    legacy_query, legacy_params = _find_executed_query(connection, 'INSERT INTO fodebit')
+    assert 'r_for, amount' in legacy_query
+    assert legacy_params == ('1001', 2026, 2, Decimal('350.00'), 64)
+    ledger_query, ledger_params = _find_executed_query(connection, 'INSERT INTO fee_ledger')
+    assert ledger_params == (
+        '1001', 14, 7, None, Decimal('350.00'), Decimal('350.00'),
+        'Uniform Issuance: UNI-1002', 'UNI-1002', 10, 64,
+    )
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 0
+
+
 def test_inventory_service_rejects_issuance_for_item_outside_active_school():
     connection = RecordingConnection(
         responses=[
@@ -3319,7 +3484,10 @@ def test_inventory_service_rejects_issuance_for_item_outside_active_school():
     )
     service = InventoryService(connection, school_id=64)
 
-    with pytest.raises(ValueError, match='Item not found for the active school'):
+    with pytest.raises(
+        ValueError,
+        match='No inventory stock record exists for Blazer.*reload and verify this school',
+    ):
         InventoryService.process_issuance.__wrapped__(
             service,
             '1001',
@@ -3333,7 +3501,302 @@ def test_inventory_service_rejects_issuance_for_item_outside_active_school():
     assert connection.rollback_calls == 1
     ownership_query, ownership_params = connection.cursor_obj.executed[1]
     assert ownership_params == ('Blazer', 64)
-    assert 'select item_id from item_stock where item_name = %s and school_id = %s' in ownership_query.lower()
+    assert 'select item_id, item_name, current_stock' in ownership_query.lower()
+    assert 'where item_name = %s and school_id = %s' in ownership_query.lower()
+    assert 'for update' in ownership_query.lower()
+
+
+def test_uniform_issuance_resolves_submitted_inventory_id_to_school_canonical_name():
+    connection = RecordingConnection(responses=[
+        ('one', {'item_id': 11, 'item_name': 'Blazer ', 'current_stock': 10}),
+        ('one', {
+            'minimum_price': Decimal('1200.00'),
+            'maximum_price': Decimal('1200.00'),
+            'price_count': 1,
+        }),
+    ])
+    service = InventoryService(connection, school_id=64)
+
+    items = service._validate_issuance_items([{
+        'item_id': 11,
+        'item_name': 'Blazer',
+        'quantity': 1,
+        'price': '1200.00',
+        'total': '1200.00',
+    }], 'Grade 4-6')
+
+    assert items[0]['item_id'] == 11
+    assert items[0]['item_name'] == 'Blazer '
+    stock_query, stock_params = connection.cursor_obj.executed[0]
+    assert stock_params == (11, 64)
+    assert 'where item_id = %s and school_id = %s' in stock_query.lower()
+    price_query, price_params = _find_executed_query(connection, 'MIN(price)')
+    assert 'convert(item_name using utf8mb4) collate utf8mb4_unicode_ci' in price_query.lower()
+    assert 'convert(class_group using utf8mb4) collate utf8mb4_unicode_ci' in price_query.lower()
+    assert price_params == ('Blazer ', 'Grade 4-6', 64)
+
+
+def test_uniform_issuance_can_resolve_name_when_only_inventory_id_is_submitted():
+    connection = RecordingConnection(responses=[
+        ('one', {'item_id': 11, 'item_name': 'School Blazer', 'current_stock': 10}),
+        ('one', {
+            'minimum_price': Decimal('1200.00'),
+            'maximum_price': Decimal('1200.00'),
+            'price_count': 1,
+        }),
+    ])
+    service = InventoryService(connection, school_id=64)
+
+    items = service._validate_issuance_items([{
+        'item_id': 11,
+        'item_name': '',
+        'quantity': 1,
+        'price': '1200.00',
+        'total': '1200.00',
+    }], 'Grade 4-6')
+
+    assert items[0]['item_id'] == 11
+    assert items[0]['item_name'] == 'School Blazer'
+    price_query, price_params = _find_executed_query(connection, 'MIN(price)')
+    assert 'convert(item_name using utf8mb4) collate utf8mb4_unicode_ci' in price_query.lower()
+    assert 'convert(class_group using utf8mb4) collate utf8mb4_unicode_ci' in price_query.lower()
+    assert price_params == ('School Blazer', 'Grade 4-6', 64)
+
+
+def test_uniform_issuance_rejects_inventory_id_from_another_school():
+    connection = RecordingConnection(responses=[('one', None)])
+    service = InventoryService(connection, school_id=64)
+
+    with pytest.raises(ValueError, match='No inventory stock record exists for Blazer'):
+        service._validate_issuance_items([{
+            'item_id': 991,
+            'item_name': 'Blazer',
+            'quantity': 1,
+            'price': '1200.00',
+            'total': '1200.00',
+        }], 'Grade 4-6')
+
+    stock_query, stock_params = connection.cursor_obj.executed[0]
+    assert stock_params == (991, 64)
+    assert 'where item_id = %s and school_id = %s' in stock_query.lower()
+    assert len(connection.cursor_obj.executed) == 1
+
+
+def test_uniform_issuance_records_catalog_price_and_server_calculated_total():
+    connection = RecordingConnection(responses=[
+        ('one', {'AdmNo': '1001', 'display_name': 'Grade 4 A', 'class_group': 'Grade 4-6'}),
+        ('one', {'item_id': 11, 'current_stock': 10}),
+        ('one', {
+            'minimum_price': Decimal('1200.00'),
+            'maximum_price': Decimal('1200.00'),
+            'price_count': 1,
+        }),
+        ('one', {'id': 7, 'term_number': 1, 'year': 2026}),
+        ('one', {'id': 14}),
+    ])
+
+    class IssuanceService(InventoryService):
+        def __init__(self, connection, school_id):
+            super().__init__(connection, school_id=school_id)
+            self.stock_issues = []
+            self.fee_debits = []
+
+        def adjust_stock(self, item_name, quantity, movement_type, user_id, notes, reference='', commit=True):
+            self.stock_issues.append((item_name, quantity, movement_type, user_id, notes, reference, commit))
+
+        def _post_uniform_fee_debit(self, admno, term_info, year_id, issued_total, receipt_no, user_id):
+            self.fee_debits.append((admno, term_info['id'], year_id, issued_total, receipt_no, user_id))
+
+    service = IssuanceService(connection, school_id=64)
+    payload = [{
+        'item_name': 'Blazer', 'quantity': 2,
+        'price': '1200.00', 'total': '2400.0000000000005',
+    }]
+
+    result = InventoryService.process_issuance.__wrapped__(
+        service, '1001', payload, 10, 'UNI-1001', total_amount=0,
+    )
+
+    assert result is True
+    assert service.stock_issues == [
+        ('Blazer', 2, 'ISSUANCE', 10, 'Issued to 1001', 'UNI-1001', False),
+    ]
+    assert service.fee_debits == [
+        ('1001', 7, 14, Decimal('2400.00'), 'UNI-1001', 10),
+    ]
+    receipt_query, receipt_params = _find_executed_query(connection, 'INSERT INTO uniform_receipts')
+    assert 'school_id' in receipt_query
+    assert receipt_params == (
+        'UNI-1001', '1001', 'Blazer', 2,
+        Decimal('1200.00'), Decimal('2400.00'), 2026, 1, 10, 64,
+    )
+    price_query, price_params = _find_executed_query(connection, 'MIN(price)')
+    assert 'CONVERT(item_name USING utf8mb4) COLLATE utf8mb4_unicode_ci' in price_query
+    assert 'CONVERT(class_group USING utf8mb4) COLLATE utf8mb4_unicode_ci' in price_query
+    assert price_params == ('Blazer', 'Grade 4-6', 64)
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+
+
+def test_uniform_issuance_rolls_back_stock_and_receipt_when_fee_posting_fails():
+    connection = RecordingConnection(responses=[
+        ('one', {'AdmNo': '1001', 'display_name': 'Grade 4 A', 'class_group': 'Grade 4-6'}),
+        ('one', {'item_id': 11, 'current_stock': 10}),
+        ('one', {
+            'minimum_price': Decimal('1200.00'),
+            'maximum_price': Decimal('1200.00'),
+            'price_count': 1,
+        }),
+        ('one', {'id': 7, 'term_number': 1, 'year': 2026}),
+        ('one', {'id': 14}),
+    ])
+
+    class FailingFeeIssuanceService(InventoryService):
+        def adjust_stock(self, *args, **kwargs):
+            return None
+
+        def _post_uniform_fee_debit(self, *args, **kwargs):
+            raise FeesError('Fee ledger posting failed.')
+
+    service = FailingFeeIssuanceService(connection, school_id=64)
+    with pytest.raises(ValueError, match='Fee ledger posting failed'):
+        InventoryService.process_issuance.__wrapped__(
+            service,
+            '1001',
+            [{'item_name': 'Blazer', 'quantity': 1, 'price': '1200.00', 'total': '1200.00'}],
+            10,
+            'UNI-1001',
+            1200,
+        )
+
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert any('INSERT INTO uniform_receipts' in query for query, _params in connection.cursor_obj.executed)
+
+
+@pytest.mark.parametrize(
+    ('submitted_price', 'submitted_total', 'expected_error'),
+    [
+        ('1.00', '1.00', 'configured price for Blazer has changed'),
+        ('1200.00', '1.00', 'total for Blazer does not match'),
+    ],
+)
+def test_uniform_issuance_rejects_client_price_or_total_that_differs_from_catalog(
+    submitted_price, submitted_total, expected_error,
+):
+    connection = RecordingConnection(responses=[
+        ('one', {'AdmNo': '1001', 'display_name': 'Grade 4 A', 'class_group': 'Grade 4-6'}),
+        ('one', {'item_id': 11, 'current_stock': 10}),
+        ('one', {
+            'minimum_price': Decimal('1200.00'),
+            'maximum_price': Decimal('1200.00'),
+            'price_count': 1,
+        }),
+    ])
+    service = InventoryService(connection, school_id=64)
+
+    with pytest.raises(ValueError, match=expected_error):
+        InventoryService.process_issuance.__wrapped__(
+            service,
+            '1001',
+            [{
+                'item_name': 'Blazer', 'quantity': 1,
+                'price': submitted_price, 'total': submitted_total,
+            }],
+            10,
+            'UNI-1001',
+            total_amount=1,
+        )
+
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert not any('INSERT INTO uniform_receipts' in query for query, _params in connection.cursor_obj.executed)
+
+
+def test_uniform_issuance_rejects_quantity_above_available_stock_before_writes():
+    connection = RecordingConnection(responses=[
+        ('one', {'AdmNo': '1001', 'display_name': 'Grade 4 A', 'class_group': 'Grade 4-6'}),
+        ('one', {'item_id': 11, 'current_stock': 1}),
+        ('one', {
+            'minimum_price': Decimal('1200.00'),
+            'maximum_price': Decimal('1200.00'),
+            'price_count': 1,
+        }),
+    ])
+    service = InventoryService(connection, school_id=64)
+
+    with pytest.raises(ValueError, match='Insufficient stock for Blazer'):
+        InventoryService.process_issuance.__wrapped__(
+            service,
+            '1001',
+            [{'item_name': 'Blazer', 'quantity': 2, 'price': '1200.00', 'total': '2400.00'}],
+            10,
+            'UNI-1001',
+            total_amount=2400,
+        )
+
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert not any('INSERT INTO stock_movements' in query for query, _params in connection.cursor_obj.executed)
+    assert not any('INSERT INTO uniform_receipts' in query for query, _params in connection.cursor_obj.executed)
+
+
+def test_uniform_issuance_checks_duplicate_item_quantities_as_one_stock_request():
+    connection = RecordingConnection(responses=[
+        ('one', {'AdmNo': '1001', 'display_name': 'Grade 4 A', 'class_group': 'Grade 4-6'}),
+        ('one', {'item_id': 11, 'current_stock': 3}),
+        ('one', {
+            'minimum_price': Decimal('1200.00'),
+            'maximum_price': Decimal('1200.00'),
+            'price_count': 1,
+        }),
+        ('one', {
+            'minimum_price': Decimal('1200.00'),
+            'maximum_price': Decimal('1200.00'),
+            'price_count': 1,
+        }),
+    ])
+    service = InventoryService(connection, school_id=64)
+
+    with pytest.raises(ValueError, match='requested: 4'):
+        InventoryService.process_issuance.__wrapped__(
+            service,
+            '1001',
+            [
+                {'item_name': 'Blazer', 'quantity': 2, 'price': '1200.00', 'total': '2400.00'},
+                {'item_name': 'Blazer', 'quantity': 2, 'price': '1200.00', 'total': '2400.00'},
+            ],
+            10,
+            'UNI-1001',
+            total_amount=4800,
+        )
+
+    assert sum('FOR UPDATE' in query.upper() for query, _params in connection.cursor_obj.executed) == 1
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert not any('INSERT INTO uniform_receipts' in query for query, _params in connection.cursor_obj.executed)
+
+
+@pytest.mark.parametrize('quantity', [1.5, '1.5', 'NaN'])
+def test_uniform_issuance_rejects_fractional_or_non_finite_quantity(quantity):
+    connection = RecordingConnection(responses=[
+        ('one', {'AdmNo': '1001', 'display_name': 'Grade 4 A', 'class_group': 'Grade 4-6'}),
+    ])
+    service = InventoryService(connection, school_id=64)
+
+    with pytest.raises(ValueError, match='whole-number quantity'):
+        InventoryService.process_issuance.__wrapped__(
+            service,
+            '1001',
+            [{'item_name': 'Blazer', 'quantity': quantity, 'price': '1200.00', 'total': '1200.00'}],
+            10,
+            'UNI-1001',
+            total_amount=1200,
+        )
+
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert len(connection.cursor_obj.executed) == 1
 
 
 def test_inventory_service_rejects_invalid_issuance_item_payload_before_writes():
@@ -3640,21 +4103,29 @@ def test_student_profile_reads_shared_guardian_through_parent_id():
     assert 'left join parentinfo p on s.parentid = p.parentid and s.school_id = p.school_id' in query.lower()
 
 
-def test_parent_register_lists_all_students_linked_to_shared_guardian():
+def test_parent_register_empty_page_is_school_scoped():
     connection = RecordingConnection(
         responses=[
             ('one', {'Field': 'parentid'}),
             ('one', {'Field': 'regDate'}),
+            ('one', {'total': 0}),
             ('all', []),
         ]
     )
     service = StudentService(connection, school_id=69)
 
-    assert service.get_parents_register() == []
+    assert service.get_parents_register() == {
+        'parents': [], 'total': 0, 'page': 1, 'pages': 1, 'per_page': 50,
+    }
 
     query, params = connection.cursor_obj.executed[2]
     assert params == (69,)
-    assert 'left join studentinfo s on p.parentid = s.parentid and p.school_id = s.school_id' in query.lower()
+    assert 'count(*) as total from parentinfo p where p.school_id = %s' in query.lower()
+    page_query, page_params = connection.cursor_obj.executed[3]
+    assert params == (69,)
+    assert 'from parentinfo p' in page_query.lower()
+    assert 'where p.school_id = %s' in page_query.lower()
+    assert page_params == (69, 50, 0)
 
 
 def test_transport_roster_reads_shared_guardian_through_parent_id():
@@ -3671,21 +4142,30 @@ def test_transport_roster_reads_shared_guardian_through_parent_id():
 def test_student_service_prefers_modern_class_allocation_in_unfiltered_student_list():
     connection = RecordingConnection(
         responses=[
+            ('one', {'total': 1}),
             ('all', [{'AdmNo': '1001', 'FName': 'Jane', 'MName': 'W', 'LName': 'Doe', 'Gender': 'F', 'Status': 'NO', 'class_name': 'Grade 4 A', 'class_group': 'Grade 4-6', 'thisYear': 2026}]),
         ]
     )
     service = StudentService(connection, school_id=69)
 
-    students = service.get_students_list(query=None, year_cur=None)
+    result = service.get_students_list(query=None, year_cur=None)
 
-    assert students == [{'AdmNo': '1001', 'FName': 'Jane', 'MName': 'W', 'LName': 'Doe', 'Gender': 'F', 'Status': 'NO', 'class_name': 'Grade 4 A', 'class_group': 'Grade 4-6', 'thisYear': 2026}]
+    assert result['students'] == [{'AdmNo': '1001', 'FName': 'Jane', 'MName': 'W', 'LName': 'Doe', 'Gender': 'F', 'Status': 'NO', 'class_name': 'Grade 4 A', 'class_group': 'Grade 4-6', 'thisYear': 2026}]
+    assert result['total'] == 1
 
-    query, params = connection.cursor_obj.executed[0]
-    assert params == (69,)
-    assert 'left join class_allocation modern_ca on s.admno = modern_ca.student_id and modern_ca.is_current = true and s.school_id = modern_ca.school_id' in query.lower()
-    assert 'left join classes c_current on modern_ca.class_id = c_current.classid and modern_ca.school_id = c_current.school_id' in query.lower()
-    assert 'left join classallocation legacy_ca on legacy_ca.allocationid = (' in query.lower()
-    assert 'where ca.admno = s.admno and ca.school_id = s.school_id' in query.lower()
+    count_query, count_params = connection.cursor_obj.executed[0]
+    query, params = connection.cursor_obj.executed[1]
+    assert count_params == (69,)
+    assert params == (69, 50, 0)
+    assert 'count(distinct s.admno)' in count_query.lower()
+    assert 'left join class_allocation modern_ca' in query.lower()
+    assert 'on modern_ca.id = (' in query.lower()
+    assert 'left join classes c_current' in query.lower()
+    assert 'on modern_ca.class_id = c_current.classid' in query.lower()
+    assert 'left join classallocation legacy_ca' in query.lower()
+    assert 'on legacy_ca.allocationid = (' in query.lower()
+    assert 'where ca.student_id = s.admno' in query.lower()
+    assert 'where ca.admno = s.admno' in query.lower()
     assert 'coalesce(' in query.lower()
     assert query.lower().index('c_current.display_name') < query.lower().index('c_legacy.display_name')
 
@@ -3710,7 +4190,7 @@ def test_student_service_prefers_modern_class_allocation_for_academic_history_wi
 
     query, params = connection.cursor_obj.executed[0]
 
-    assert params == ('1001', 69, '1001', 69)
+    assert params == ('1001', 69, '1001', 69, '1001', 69)
     assert 'from class_allocation ca' in query.lower()
     assert 'join academic_years ay on ca.academic_year_id = ay.id and ca.school_id = ay.school_id' in query.lower()
     assert 'join classes c on ca.class_id = c.classid and ca.school_id = c.school_id' in query.lower()
@@ -4215,6 +4695,7 @@ def test_student_service_admit_student_writes_parent_and_class_allocation_for_sc
             ('one', None),
             ('one', {'next_id': 42}),
             ('one', None),
+            ('one', {'year': 2026}),
             ('one', None),
             ('one', {'released': 1}),
         ]
@@ -4269,9 +4750,15 @@ def test_student_service_admit_student_writes_parent_and_class_allocation_for_sc
     student_insert_query, student_insert_params = connection.cursor_obj.executed[8]
     parent_lookup_query, parent_lookup_params = connection.cursor_obj.executed[9]
     parent_insert_query, parent_insert_params = connection.cursor_obj.executed[10]
-    legacy_lookup_query, legacy_lookup_params = connection.cursor_obj.executed[11]
-    legacy_insert_query, legacy_insert_params = connection.cursor_obj.executed[12]
-    allocation_insert_query, allocation_insert_params = connection.cursor_obj.executed[13]
+    legacy_lookup_query, legacy_lookup_params = _find_executed_query(
+        connection, 'from classallocation where admno'
+    )
+    legacy_insert_query, legacy_insert_params = _find_executed_query(
+        connection, 'insert into classallocation'
+    )
+    allocation_insert_query, allocation_insert_params = _find_executed_query(
+        connection, 'insert into class_allocation'
+    )
 
     assert class_params == (15, 74)
     assert 'where classid = %s and school_id = %s' in class_query.lower()
@@ -4314,6 +4801,104 @@ def test_student_service_admit_student_writes_parent_and_class_allocation_for_sc
     assert allocation_insert_params == ('1001', 15, 2026, 74)
 
 
+def test_student_service_rejects_admission_number_already_used_by_another_school():
+    connection = RecordingConnection(responses=[
+        ('one', {'stream_code': 'A', 'academic_year_id': 2026}),
+        ('one', {'id': 2026}),
+        ('one', {'acquired': 1}),
+        # The global query finds this identifier in studentinfo. The fixture
+        # intentionally does not scope the result to the caller's school.
+        ('one', {'AdmNo': 'SAME-1001'}),
+        ('one', {'released': 1}),
+    ])
+    service = StudentService(connection, school_id=74)
+
+    with pytest.raises(ValueError, match='Admission number SAME-1001 already exists'):
+        StudentService.admit_student.__wrapped__(
+            service,
+            {
+                'admno': 'SAME-1001',
+                'fname': 'Jane',
+                'mname': '',
+                'lname': 'Doe',
+                'gender': 'F',
+                'dob': '2014-01-01',
+                'birth_cert': '',
+                'religion': 'Christian',
+                'boarding': 'NO',
+                'category': 'Day',
+                'route_id': None,
+                'alt_contact': '',
+                'stream': 'A',
+                'student_group_id': None,
+            },
+            {'pName': '', 'phone1': ''},
+            15,
+            2026,
+        )
+
+    assert connection.begin_calls == 1
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    duplicate_query, duplicate_params = connection.cursor_obj.executed[3]
+    assert duplicate_params == ('SAME-1001',)
+    assert 'from studentinfo where admno = %s limit 1' in duplicate_query.lower()
+    assert 'school_id' not in duplicate_query.lower()
+    assert not any(
+        'insert into studentinfo' in query.lower()
+        for query, _params in connection.cursor_obj.executed
+    )
+    lock_query, lock_params = connection.cursor_obj.executed[2]
+    release_query, release_params = connection.cursor_obj.executed[-1]
+    assert 'get_lock' in lock_query.lower()
+    assert lock_params == (StudentService._ADMISSION_NUMBER_LOCK_NAME, 10)
+    assert 'release_lock' in release_query.lower()
+    assert release_params == (StudentService._ADMISSION_NUMBER_LOCK_NAME,)
+
+
+def test_student_bulk_import_rejects_admission_number_used_by_another_school():
+    connection = RecordingConnection(responses=[
+        ('one', {'acquired': 1}),
+        ('one', {'AdmNo': 'SAME-1002'}),
+        ('one', {'released': 1}),
+    ])
+    service = StudentService(connection, school_id=74)
+
+    result = StudentService.bulk_import_students.__wrapped__(
+        service,
+        {
+            'admno[]': ['SAME-1002'], 'fname[]': ['Alex'], 'mname[]': [''],
+            'lname[]': ['Example'], 'gender[]': ['F'], 'dob[]': [''],
+            'religion[]': ['Christianity'], 'category[]': ['Day'],
+            'class_id[]': ['15'], 'route_id[]': [''], 'parent_name[]': [''],
+            'parent_phone[]': ['0700000000'], 'parent_email[]': [''],
+            'parent_id_no[]': [''], 'home_address[]': [''], 'residency[]': [''],
+        },
+    )
+
+    assert result == (0, 1)
+    assert service.bulk_import_row_errors == [{
+        'row': 1,
+        'admno': 'SAME-1002',
+        'reason': 'Admission number already exists',
+    }]
+    assert connection.cursor_obj.executed[0][1] == (
+        StudentService._ADMISSION_NUMBER_LOCK_NAME, 10,
+    )
+    duplicate_query, duplicate_params = connection.cursor_obj.executed[1]
+    assert duplicate_params == ('SAME-1002',)
+    assert 'from studentinfo where admno = %s limit 1' in duplicate_query.lower()
+    assert 'school_id' not in duplicate_query.lower()
+    assert 'release_lock' in connection.cursor_obj.executed[2][0].lower()
+    assert connection.begin_calls == 0
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 0
+    assert not any(
+        'insert into studentinfo' in query.lower()
+        for query, _params in connection.cursor_obj.executed
+    )
+
+
 def test_student_service_allocates_parent_ids_from_global_primary_key_sequence():
     connection = RecordingConnection(responses=[('one', {'next_id': 5})])
     service = StudentService(connection, school_id=1)
@@ -4335,6 +4920,7 @@ def test_student_service_admission_reuses_phone_matched_guardian_and_links_sibli
             ('one', None),
             ('one', {'parentid': 1}),
             ('one', None),
+            ('one', {'year': 2026}),
             ('one', None),
             ('one', {'released': 1}),
         ]
@@ -4371,6 +4957,55 @@ def test_student_service_admission_reuses_phone_matched_guardian_and_links_sibli
     assert connection.rollback_calls == 0
 
 
+def test_student_service_admission_persists_required_phone_without_guardian_name():
+    connection = RecordingConnection(
+        responses=[
+            ('one', {'stream_code': 'A', 'academic_year_id': 2026}),
+            ('one', {'id': 2026}),
+            ('one', {'acquired': 1}),
+            ('one', None),
+            ('one', None),
+            ('one', {'next_id': 77}),
+            ('one', None),
+            ('one', {'year': 2026}),
+            ('one', None),
+            ('one', {'released': 1}),
+        ]
+    )
+    service = StudentService(connection, school_id=74)
+
+    admission_number = StudentService.admit_student.__wrapped__(
+        service,
+        {
+            'admno': '1004', 'fname': 'Alex', 'mname': '', 'lname': 'Example',
+            'gender': 'M', 'dob': None, 'birth_cert': '', 'religion': 'Christian',
+            'boarding': 'NO', 'category': 'Day', 'route_id': None,
+            'alt_contact': '', 'stream': 'A', 'student_group_id': None,
+        },
+        {
+            'pName': '', 'phone1': '0700000000', 'email': '',
+            'nationalID': '', 'address': '', 'hometown': '',
+        },
+        15,
+        2026,
+    )
+
+    student_insert_query, student_insert_params = _find_executed_query(
+        connection, 'insert into studentinfo'
+    )
+    parent_insert_query, parent_insert_params = _find_executed_query(
+        connection, 'insert into parentinfo'
+    )
+
+    assert admission_number == '1004'
+    assert student_insert_params[1] == 77
+    assert 'insert into parentinfo' in parent_insert_query.lower()
+    assert parent_insert_params[0:4] == (77, '1004', '', '0700000000')
+    assert parent_insert_params[-1] == 74
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+
+
 def test_student_service_bulk_admission_reuses_phone_matched_guardian():
     connection = RecordingConnection(
         responses=[
@@ -4379,6 +5014,7 @@ def test_student_service_bulk_admission_reuses_phone_matched_guardian():
             ('one', {'stream_code': 'A', 'academic_year_id': 2026}),
             ('one', {'parentid': 1}),
             ('one', None),
+            ('one', {'year': 2026}),
             ('one', None),
             ('one', {'released': 1}),
         ]
@@ -4406,6 +5042,74 @@ def test_student_service_bulk_admission_reuses_phone_matched_guardian():
     assert 'insert into parentinfo' not in '\n'.join(
         query.lower() for query, _params in connection.cursor_obj.executed
     )
+
+
+def test_student_service_bulk_admission_persists_phone_without_guardian_name():
+    connection = RecordingConnection(
+        responses=[
+            ('one', {'acquired': 1}),
+            ('one', None),
+            ('one', {'stream_code': 'A', 'academic_year_id': 2026}),
+            ('one', None),
+            ('one', {'next_id': 78}),
+            ('one', None),
+            ('one', {'year': 2026}),
+            ('one', None),
+            ('one', {'released': 1}),
+        ]
+    )
+    service = StudentService(connection, school_id=74)
+
+    success_count, error_count = StudentService.bulk_import_students.__wrapped__(
+        service,
+        {
+            'admno[]': ['1005'], 'fname[]': ['Alex'], 'mname[]': [''], 'lname[]': ['Example'],
+            'gender[]': ['M'], 'dob[]': [''], 'religion[]': ['Christian'],
+            'category[]': ['Day'], 'class_id[]': [15], 'parent_name[]': [''],
+            'parent_phone[]': ['0700000000'], 'parent_email[]': [''],
+            'parent_id_no[]': [''], 'home_address[]': [''], 'residency[]': [''],
+        },
+    )
+
+    student_insert_query, student_insert_params = _find_executed_query(
+        connection, 'insert into studentinfo'
+    )
+    parent_insert_query, parent_insert_params = _find_executed_query(
+        connection, 'insert into parentinfo'
+    )
+
+    assert (success_count, error_count) == (1, 0)
+    assert student_insert_params[1] == 78
+    assert 'insert into parentinfo' in parent_insert_query.lower()
+    assert parent_insert_params[0:4] == (78, '1005', '', '0700000000')
+    assert parent_insert_params[-1] == 74
+
+
+def test_student_service_bulk_admission_rejects_missing_manual_required_fields_server_side():
+    connection = RecordingConnection()
+    service = StudentService(connection, school_id=74)
+
+    success_count, error_count = StudentService.bulk_import_students.__wrapped__(
+        service,
+        {
+            'admno[]': ['1006'], 'fname[]': [''], 'mname[]': [''], 'lname[]': [''],
+            'gender[]': [''], 'dob[]': [''], 'religion[]': ['Christianity'],
+            'category[]': [''], 'class_id[]': [''], 'parent_name[]': [''],
+            'parent_phone[]': [''], 'parent_email[]': [''], 'parent_id_no[]': [''],
+            'home_address[]': [''], 'residency[]': [''], 'source_row_number[]': ['17'],
+        },
+    )
+
+    assert (success_count, error_count) == (0, 1)
+    assert connection.cursor_obj.executed == []
+    assert connection.begin_calls == 0
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 0
+    assert service.bulk_import_row_errors == [{
+        'row': 17,
+        'admno': '1006',
+        'reason': 'Missing first name; Missing surname; Select gender; Select student category; Select a valid class; Enter primary guardian phone',
+    }]
 
 
 def test_student_service_generates_next_numeric_number_and_skips_global_collision():
@@ -4452,8 +5156,9 @@ def test_student_service_update_student_updates_parent_and_both_allocation_table
             ('one', {'stream_code': 'B', 'academic_year_id': 2026}),
             ('one', {'id': 2026}),
             ('one', {'parentid': 42}),
+            ('one', {'year': 2026}),
             ('one', {'allocationID': 88}),
-            ('one', {'id': 99}),
+            ('one', {'id': 99, 'class_id': 16}),
         ]
     )
     service = StudentService(connection, school_id=75)
@@ -4486,6 +5191,7 @@ def test_student_service_update_student_updates_parent_and_both_allocation_table
         },
         17,
         2026,
+        changed_by=19,
     )
 
     assert connection.begin_calls == 1
@@ -4498,10 +5204,18 @@ def test_student_service_update_student_updates_parent_and_both_allocation_table
     student_update_query, student_update_params = connection.cursor_obj.executed[3]
     parent_lookup_query, parent_lookup_params = connection.cursor_obj.executed[4]
     parent_update_query, parent_update_params = connection.cursor_obj.executed[5]
-    legacy_lookup_query, legacy_lookup_params = connection.cursor_obj.executed[6]
-    legacy_update_query, legacy_update_params = connection.cursor_obj.executed[7]
-    modern_lookup_query, modern_lookup_params = connection.cursor_obj.executed[8]
-    modern_update_query, modern_update_params = connection.cursor_obj.executed[9]
+    legacy_lookup_query, legacy_lookup_params = _find_executed_query(
+        connection, 'from classallocation where admno'
+    )
+    legacy_update_query, legacy_update_params = _find_executed_query(
+        connection, 'update classallocation set classid'
+    )
+    modern_lookup_query, modern_lookup_params = _find_executed_query(
+        connection, 'from class_allocation'
+    )
+    modern_update_query, modern_update_params = _find_executed_query(
+        connection, 'update class_allocation set class_id'
+    )
 
     assert student_lookup_params == ('1001', 75)
     assert 'from studentinfo where admno = %s and school_id = %s' in student_lookup_query.lower()
@@ -4528,6 +5242,11 @@ def test_student_service_update_student_updates_parent_and_both_allocation_table
     assert 'from class_allocation' in modern_lookup_query.lower()
     assert modern_update_params == (17, 99, 75)
     assert 'update class_allocation set class_id = %s where id = %s and school_id = %s' in modern_update_query.lower()
+    movement_query, movement_params = _find_executed_query(
+        connection, 'insert into student_class_movement_history'
+    )
+    assert movement_params == (75, '1001', 2026, 16, 17, 'student_profile_edit', None, 19)
+    assert 'school_id, student_id, academic_year_id, from_class_id, to_class_id' in movement_query.lower()
 
 
 def test_student_service_rejects_admission_for_foreign_class_before_writes():
@@ -4788,6 +5507,7 @@ def test_student_service_bulk_import_students_scopes_successful_rows_and_counts_
             ('one', None),
             ('one', {'next_id': 55}),
             ('one', None),
+            ('one', {'year': 2026}),
             ('one', None),
             ('one', {'released': 1}),
             ('one', {'acquired': 1}),
@@ -4829,11 +5549,25 @@ def test_student_service_bulk_import_students_scopes_successful_rows_and_counts_
     class_lookup_query, class_lookup_params = connection.cursor_obj.executed[2]
     student_insert_query, student_insert_params = connection.cursor_obj.executed[5]
     parent_insert_query, parent_insert_params = connection.cursor_obj.executed[7]
-    legacy_lookup_query, legacy_lookup_params = connection.cursor_obj.executed[8]
-    legacy_insert_query, legacy_insert_params = connection.cursor_obj.executed[9]
-    allocation_insert_query, allocation_insert_params = connection.cursor_obj.executed[10]
-    second_lock_query, _ = connection.cursor_obj.executed[12]
-    second_duplicate_check_query, second_duplicate_check_params = connection.cursor_obj.executed[13]
+    legacy_lookup_query, legacy_lookup_params = _find_executed_query(
+        connection, 'from classallocation where admno'
+    )
+    legacy_insert_query, legacy_insert_params = _find_executed_query(
+        connection, 'insert into classallocation'
+    )
+    allocation_insert_query, allocation_insert_params = _find_executed_query(
+        connection, 'insert into class_allocation'
+    )
+    lock_queries = [
+        (query, params) for query, params in connection.cursor_obj.executed
+        if 'get_lock' in query.lower()
+    ]
+    duplicate_queries = [
+        (query, params) for query, params in connection.cursor_obj.executed
+        if 'from studentinfo where admno = %s limit 1' in query.lower()
+    ]
+    second_lock_query, _ = lock_queries[1]
+    second_duplicate_check_query, second_duplicate_check_params = duplicate_queries[1]
 
     assert 'get_lock' in lock_query.lower()
     assert lock_params == (StudentService._ADMISSION_NUMBER_LOCK_NAME, 10)
@@ -4872,7 +5606,7 @@ def test_student_service_update_student_uses_academic_year_for_legacy_sync():
             ('one', {'stream_code': 'B', 'academic_year_id': 2027}),
             ('one', {'id': 2027}),
             ('one', {'parentid': 42}),
-            ('one', None),
+            ('one', {'year': 2027}),
             ('one', None),
         ]
     )
@@ -4908,8 +5642,12 @@ def test_student_service_update_student_uses_academic_year_for_legacy_sync():
         2027,
     )
 
-    legacy_lookup_query, legacy_lookup_params = connection.cursor_obj.executed[6]
-    legacy_insert_query, legacy_insert_params = connection.cursor_obj.executed[7]
+    legacy_lookup_query, legacy_lookup_params = _find_executed_query(
+        connection, 'from classallocation where admno'
+    )
+    legacy_insert_query, legacy_insert_params = _find_executed_query(
+        connection, 'insert into classallocation'
+    )
 
     assert legacy_lookup_params == ('1001', 2027, 75)
     assert 'from classallocation where admno = %s and thisyear = %s and school_id = %s' in legacy_lookup_query.lower()
@@ -4937,12 +5675,119 @@ def test_inventory_service_rejects_delete_uniform_item_for_missing_or_foreign_it
     assert 'from uniform_prices where item_name = %s and school_id = %s' in query.lower()
 
 
-def test_class_management_service_promotes_students_with_school_scoped_updates():
+def test_inventory_service_adds_missing_uniform_price_with_school_scoped_item_and_group():
     connection = RecordingConnection(
+        responses=[
+            ('one', {'item_name': 'Blazer'}),
+            ('one', {'code': 'G4-6', 'name': 'Grade 4-6'}),
+            ('one', None),
+        ]
+    )
+    service = InventoryService(connection, school_id=81)
+
+    InventoryService.add_uniform_price.__wrapped__(
+        service, ' Blazer ', 'G4-6', Decimal('900.50'),
+    )
+
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+    assert len(connection.cursor_obj.executed) == 4
+    item_query, item_params = connection.cursor_obj.executed[0]
+    group_query, group_params = connection.cursor_obj.executed[1]
+    existing_query, existing_params = connection.cursor_obj.executed[2]
+    insert_query, insert_params = connection.cursor_obj.executed[3]
+    assert item_params == ('Blazer', 81)
+    assert 'from uniform_prices' in item_query.lower()
+    assert 'school_id = %s' in item_query.lower()
+    assert group_params == (81, 'G4-6', 'G4-6')
+    assert 'from class_group_settings' in group_query.lower()
+    assert 'school_id = %s' in group_query.lower()
+    assert existing_params == ('Blazer', 'Grade 4-6', 81)
+    assert 'from uniform_prices' in existing_query.lower()
+    assert insert_params == ('Blazer', 'Grade 4-6', Decimal('900.50'), 81)
+    assert 'insert into uniform_prices' in insert_query.lower()
+
+
+def test_inventory_service_rejects_missing_uniform_price_for_unowned_item_or_group():
+    item_missing_connection = RecordingConnection(responses=[('one', None)])
+    item_missing_service = InventoryService(item_missing_connection, school_id=81)
+    with pytest.raises(ValueError, match='Uniform item not found for the active school'):
+        InventoryService.add_uniform_price.__wrapped__(
+            item_missing_service, 'Blazer', 'Grade 4-6', Decimal('900.50'),
+        )
+    assert item_missing_connection.commit_calls == 0
+
+    group_missing_connection = RecordingConnection(
+        responses=[('one', {'item_name': 'Blazer'}), ('one', None)]
+    )
+    group_missing_service = InventoryService(group_missing_connection, school_id=81)
+    with pytest.raises(ValueError, match='Class group not found for the active school'):
+        InventoryService.add_uniform_price.__wrapped__(
+            group_missing_service, 'Blazer', 'Foreign Group', Decimal('900.50'),
+        )
+    assert group_missing_connection.commit_calls == 0
+    assert len(group_missing_connection.cursor_obj.executed) == 2
+
+
+def test_inventory_service_handles_catalog_unique_conflict_without_exposing_database_error():
+    class DuplicatePriceCursor(RecordingCursor):
+        def execute(self, query, params=None):
+            super().execute(query, params)
+            if query.strip().lower().startswith('insert into uniform_prices'):
+                raise pymysql.err.IntegrityError(1062, 'duplicate entry from another tenant')
+
+    class DuplicatePriceConnection(RecordingConnection):
+        def __init__(self):
+            super().__init__(responses=[
+                ('one', {'item_name': 'Blazer'}),
+                ('one', {'code': 'G4-6', 'name': 'Grade 4-6'}),
+                ('one', None),
+            ])
+            self.cursor_obj = DuplicatePriceCursor(responses=[
+                ('one', {'item_name': 'Blazer'}),
+                ('one', {'code': 'G4-6', 'name': 'Grade 4-6'}),
+                ('one', None),
+            ])
+
+    connection = DuplicatePriceConnection()
+    service = InventoryService(connection, school_id=81)
+
+    with pytest.raises(ValueError, match='already reserved in the uniform catalog') as error:
+        InventoryService.add_uniform_price.__wrapped__(
+            service, 'Blazer', 'Grade 4-6', Decimal('900.50'),
+        )
+
+    assert 'duplicate entry from another tenant' not in str(error.value)
+    assert connection.rollback_calls == 1
+    assert connection.commit_calls == 0
+
+
+def test_class_management_service_promotes_students_with_school_scoped_updates():
+    class PromotionRecordingCursor(RecordingCursor):
+        def __init__(self, responses=None):
+            super().__init__(responses)
+            self.next_allocation_id = 700
+
+        def execute(self, query, params=None):
+            super().execute(query, params)
+            if 'insert into class_allocation' in query.lower():
+                self.lastrowid = self.next_allocation_id
+                self.next_allocation_id += 1
+
+    class PromotionRecordingConnection(RecordingConnection):
+        def __init__(self, responses=None):
+            super().__init__(responses)
+            self.cursor_obj = PromotionRecordingCursor(responses)
+
+    connection = PromotionRecordingConnection(
         responses=[
             ('one', {'classID': 1, 'academic_year_id': 1, 'year': 2025}),
             ('one', {'classID': 2, 'academic_year_id': 2, 'year': 2026, 'ay_id': 2}),
             ('all', [{'id': 10, 'student_id': '1001'}, {'id': 11, 'student_id': '1002'}]),
+            ('all', [{'AdmNo': '1001'}, {'AdmNo': '1002'}]),
+            ('all', []),
+            ('all', [{'subject_id': 5}]),
+            ('all', [{'id': 5}]),
         ]
     )
     service = ClassManagementService(connection, school_id=77)
@@ -4958,29 +5803,317 @@ def test_class_management_service_promotes_students_with_school_scoped_updates()
     old_class_query, old_class_params = connection.cursor_obj.executed[0]
     new_class_query, new_class_params = connection.cursor_obj.executed[1]
     students_query, students_params = connection.cursor_obj.executed[2]
-    first_insert_query, first_insert_params = connection.cursor_obj.executed[3]
-    second_insert_query, second_insert_params = connection.cursor_obj.executed[4]
-    update_old_query, update_old_params = connection.cursor_obj.executed[5]
-    promotion_log_query, promotion_log_params = connection.cursor_obj.executed[6]
 
     assert old_class_params == (1, 77)
-    assert 'where c.classid = %s and c.school_id = %s' in old_class_query.lower()
+    assert 'where c.classid = %s and c.school_id = %s and c.is_active = true' in old_class_query.lower()
+    assert 'ay.school_id = c.school_id' in old_class_query.lower()
     assert new_class_params == (2, 77)
     assert 'where c.classid = %s and c.school_id = %s' in new_class_query.lower()
+    assert 'ay.school_id = c.school_id' in new_class_query.lower()
     assert students_params == (1, 77)
     assert 'where class_id = %s and is_current = true and school_id = %s' in students_query.lower()
+    assert 'for update' in students_query.lower()
 
-    assert 'insert into class_allocation' in first_insert_query.lower()
-    assert first_insert_params == ('1001', 2, 2, 10, 77)
-    assert 'insert into class_allocation' in second_insert_query.lower()
-    assert second_insert_params == ('1002', 2, 2, 11, 77)
+    student_scope_query, student_scope_params = connection.cursor_obj.executed[3]
+    assert student_scope_params == ('1001', '1002', 77)
+    assert 'from studentinfo where admno in (%s, %s) and school_id = %s' in student_scope_query.lower()
 
-    assert update_old_params == (1, 77)
-    assert 'update class_allocation set is_current = false' in update_old_query.lower()
-    assert 'where class_id = %s and is_current = true and school_id = %s' in update_old_query.lower()
+    conflict_query, conflict_params = connection.cursor_obj.executed[4]
+    assert conflict_params == (2, '1001', '1002', 77)
+    assert 'academic_year_id = %s' in conflict_query.lower()
+    assert 'for update' in conflict_query.lower()
 
+    destination_subject_query, destination_subject_params = connection.cursor_obj.executed[5]
+    assert destination_subject_params == (2, 77)
+    assert 'from class_subjects' in destination_subject_query.lower()
+    assert 'is_active = true and school_id = %s' in destination_subject_query.lower()
+
+    subject_scope_query, subject_scope_params = connection.cursor_obj.executed[6]
+    assert subject_scope_params == (5, 77)
+    assert 'from subjects' in subject_scope_query.lower()
+
+    allocation_inserts = [
+        (query, params) for query, params in connection.cursor_obj.executed
+        if 'insert into class_allocation' in query.lower()
+    ]
+    assert [params for _query, params in allocation_inserts] == [
+        ('1001', 2, 2, 10, 77),
+        ('1002', 2, 2, 11, 77),
+    ]
+    subject_inserts = [
+        (query, params) for query, params in connection.cursor_obj.executed
+        if 'insert into student_subjects' in query.lower()
+    ]
+    assert [params for _query, params in subject_inserts] == [(700, 5, 77), (701, 5, 77)]
+
+    update_old_query, update_old_params = next(
+        (query, params) for query, params in connection.cursor_obj.executed
+        if 'update class_allocation set is_current = false' in query.lower()
+    )
+    assert update_old_params == (10, 11, 77)
+    assert 'where id in (%s, %s) and is_current = true and school_id = %s' in update_old_query.lower()
+
+    promotion_log_query, promotion_log_params = next(
+        (query, params) for query, params in connection.cursor_obj.executed
+        if 'insert into class_promotion_log' in query.lower()
+    )
     assert 'insert into class_promotion_log' in promotion_log_query.lower()
     assert promotion_log_params[1:] == (1, 2, 2, 9, 'EOY promotion', 77)
+
+
+def test_class_management_service_promotes_only_selected_current_students_atomically():
+    class PromotionRecordingCursor(RecordingCursor):
+        def __init__(self, responses=None):
+            super().__init__(responses)
+            self.next_allocation_id = 700
+
+        def execute(self, query, params=None):
+            super().execute(query, params)
+            if 'insert into class_allocation' in query.lower():
+                self.lastrowid = self.next_allocation_id
+                self.next_allocation_id += 1
+
+    class PromotionRecordingConnection(RecordingConnection):
+        def __init__(self, responses=None):
+            super().__init__(responses)
+            self.cursor_obj = PromotionRecordingCursor(responses)
+
+    connection = PromotionRecordingConnection(responses=[
+        ('one', {'classID': 1, 'academic_year_id': 1, 'year': 2025}),
+        ('one', {'classID': 2, 'academic_year_id': 2, 'year': 2026}),
+        ('all', [{'id': 10, 'student_id': 'A-1001'}]),
+        ('all', [{'AdmNo': 'A-1001'}]),
+        ('all', []),
+        ('all', [{'subject_id': 5}]),
+        ('all', [{'id': 5}]),
+    ])
+    service = ClassManagementService(connection, school_id=77)
+
+    result = ClassManagementService.promote_students.__wrapped__(
+        service, 1, 2, 9, 'Individual progression', ['A-1001', 'A-1001'],
+    )
+
+    assert result == {
+        'success': True,
+        'students_promoted': 1,
+        'message': 'Promoted 1 student(s).',
+    }
+    assert connection.begin_calls == 1
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+
+    source_query, source_params = connection.cursor_obj.executed[2]
+    assert source_params == (1, 77, 'A-1001')
+    assert 'student_id in (%s)' in source_query.lower()
+    assert 'for update' in source_query.lower()
+
+    allocation_inserts = [
+        params for query, params in connection.cursor_obj.executed
+        if 'insert into class_allocation' in query.lower()
+    ]
+    assert allocation_inserts == [('A-1001', 2, 2, 10, 77)]
+    update_query, update_params = next(
+        (query, params) for query, params in connection.cursor_obj.executed
+        if 'update class_allocation set is_current = false' in query.lower()
+    )
+    assert update_params == (10, 77)
+    assert 'where id in (%s) and is_current = true and school_id = %s' in update_query.lower()
+    promotion_log_query, promotion_log_params = next(
+        (query, params) for query, params in connection.cursor_obj.executed
+        if 'insert into class_promotion_log' in query.lower()
+    )
+    assert 'insert into class_promotion_log' in promotion_log_query.lower()
+    assert promotion_log_params[1:] == (1, 2, 1, 9, 'Individual progression', 77)
+
+
+def test_class_management_service_records_grade_repetition_in_existing_promotion_log():
+    connection = RecordingConnection(responses=[
+        ('one', {
+            'classID': 1, 'academic_year_id': 1, 'year': 2025,
+            'class_name': 'Grade 2', 'class_group_code': 'Grade 1-3',
+        }),
+        ('one', {
+            'classID': 2, 'academic_year_id': 2, 'year': 2026,
+            'class_name': 'grade 2', 'class_group_code': 'grade 1-3',
+        }),
+        ('all', [{'id': 10, 'student_id': 'A-1001'}]),
+        ('all', [{'AdmNo': 'A-1001'}]),
+        ('all', []),
+        ('all', []),
+    ])
+    service = ClassManagementService(connection, school_id=77)
+
+    result = ClassManagementService.promote_students.__wrapped__(
+        service, 1, 2, 9, 'Academic review', ['A-1001'], 'REPETITION',
+    )
+
+    assert result == {
+        'success': True,
+        'students_repeated': 1,
+        'message': 'Repeated 1 student(s) in the same configured grade.',
+    }
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+    promotion_log_query, promotion_log_params = next(
+        (query, params) for query, params in connection.cursor_obj.executed
+        if 'insert into class_promotion_log' in query.lower()
+    )
+    assert 'insert into class_promotion_log' in promotion_log_query.lower()
+    assert promotion_log_params[5] == 'Grade repetition: Academic review'
+
+
+def test_class_management_service_rejects_repetition_to_different_configured_grade():
+    connection = RecordingConnection(responses=[
+        ('one', {
+            'classID': 1, 'academic_year_id': 1, 'year': 2025,
+            'class_name': 'Grade 2', 'class_group_code': 'Grade 1-3',
+        }),
+        ('one', {
+            'classID': 2, 'academic_year_id': 2, 'year': 2026,
+            'class_name': 'Grade 3', 'class_group_code': 'Grade 1-3',
+        }),
+    ])
+    service = ClassManagementService(connection, school_id=77)
+
+    with pytest.raises(Exception, match='same configured class name and class group'):
+        ClassManagementService.promote_students.__wrapped__(
+            service, 1, 2, 9, 'Incorrect repeat target', ['A-1001'], 'REPETITION',
+        )
+
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert len(connection.cursor_obj.executed) == 2
+
+
+def test_class_management_service_rejects_unknown_progression_type_before_transaction():
+    connection = RecordingConnection()
+    service = ClassManagementService(connection, school_id=77)
+
+    with pytest.raises(Exception, match='Choose promotion or grade repetition'):
+        ClassManagementService.promote_students.__wrapped__(
+            service, 1, 2, 9, 'Invalid type', None, 'TRANSFER',
+        )
+
+    assert connection.begin_calls == 0
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 0
+    assert connection.cursor_obj.executed == []
+
+
+def test_class_management_service_rejects_stale_selected_student_before_writes():
+    connection = RecordingConnection(responses=[
+        ('one', {'classID': 1, 'academic_year_id': 1, 'year': 2025}),
+        ('one', {'classID': 2, 'academic_year_id': 2, 'year': 2026}),
+        ('all', [{'id': 10, 'student_id': 'A-1001'}]),
+    ])
+    service = ClassManagementService(connection, school_id=77)
+
+    with pytest.raises(Exception, match='no longer currently allocated to the source class'):
+        ClassManagementService.promote_students.__wrapped__(
+            service, 1, 2, 9, 'Selected learners', ['A-1001', 'A-1002'],
+        )
+
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert not any(
+        'insert into class_allocation' in query.lower()
+        for query, _params in connection.cursor_obj.executed
+    )
+
+
+@pytest.mark.parametrize('student_ids', [[], [''], 'A-1001'])
+def test_class_management_service_rejects_empty_or_malformed_promotion_selection(student_ids):
+    connection = RecordingConnection()
+    service = ClassManagementService(connection, school_id=77)
+
+    with pytest.raises(Exception, match='Select at least one student|Selected students|selected student|valid admission number'):
+        ClassManagementService.promote_students.__wrapped__(
+            service, 1, 2, 9, 'Invalid selection', student_ids,
+        )
+
+    assert connection.begin_calls == 0
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 0
+    assert connection.cursor_obj.executed == []
+
+
+def test_class_management_service_rejects_promotion_outside_next_configured_year():
+    connection = RecordingConnection(responses=[
+        ('one', {'classID': 1, 'academic_year_id': 1, 'year': 2025}),
+        ('one', {'classID': 2, 'academic_year_id': 3, 'year': 2027}),
+    ])
+    service = ClassManagementService(connection, school_id=77)
+
+    with pytest.raises(Exception, match='academic year immediately after the source year'):
+        ClassManagementService.promote_students.__wrapped__(service, 1, 2, 9, 'EOY promotion')
+
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert len(connection.cursor_obj.executed) == 2
+
+
+def test_class_management_service_promotion_class_options_include_school_scoped_roster_counts():
+    connection = RecordingConnection(responses=[
+        ('all', [{
+            'classID': 4, 'display_name': 'Grade 1 A', 'class_group_code': 'G1',
+            'stream_code': 'A', 'current_student_count': 28,
+        }]),
+    ])
+    service = ClassManagementService(connection, school_id=77)
+
+    classes = service.get_classes_by_year(2026)
+
+    assert classes[0]['current_student_count'] == 28
+    query, params = connection.cursor_obj.executed[0]
+    assert params == (2026, 77)
+    assert 'left join class_allocation' in query.lower()
+    assert 'count(distinct ca.student_id)' in query.lower()
+    assert 'ca.school_id = c.school_id' in query.lower()
+    assert 'ay.school_id = c.school_id' in query.lower()
+
+
+def test_class_management_service_returns_only_current_students_for_active_school_class():
+    connection = RecordingConnection(responses=[
+        ('one', {'classID': 14}),
+        ('all', [
+            {'student_id': 'A-1001', 'full_name': 'Ada Lovelace'},
+            {'student_id': 'A-1002', 'full_name': 'Grace Hopper'},
+        ]),
+    ])
+    service = ClassManagementService(connection, school_id=77)
+
+    roster = service.get_current_students_in_class(14)
+
+    assert roster == [
+        {'student_id': 'A-1001', 'full_name': 'Ada Lovelace'},
+        {'student_id': 'A-1002', 'full_name': 'Grace Hopper'},
+    ]
+    active_class_query, active_class_params = connection.cursor_obj.executed[0]
+    assert active_class_params == (14, 77)
+    assert 'where classid = %s and school_id = %s and is_active = true' in active_class_query.lower()
+    roster_query, roster_params = connection.cursor_obj.executed[1]
+    assert roster_params == (14, 77)
+    assert 'ca.is_current = true' in roster_query.lower()
+    assert 'ca.school_id = %s' in roster_query.lower()
+    assert 'si.school_id = ca.school_id' in roster_query.lower()
+
+
+def test_class_management_service_rejects_repeated_promotion_after_destination_allocation_exists():
+    connection = RecordingConnection(responses=[
+        ('one', {'classID': 1, 'academic_year_id': 1, 'year': 2025}),
+        ('one', {'classID': 2, 'academic_year_id': 2, 'year': 2026}),
+        ('all', [{'id': 10, 'student_id': '1001'}]),
+        ('all', [{'AdmNo': '1001'}]),
+        ('all', [{'student_id': '1001'}]),
+    ])
+    service = ClassManagementService(connection, school_id=77)
+
+    with pytest.raises(Exception, match='already have an allocation in the destination academic year'):
+        ClassManagementService.promote_students.__wrapped__(service, 1, 2, 9, 'EOY promotion')
+
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert not any('insert into class_allocation' in query.lower() for query, _params in connection.cursor_obj.executed)
 
 
 def test_class_management_service_allocates_students_to_class_with_school_scoped_validation():
@@ -4989,7 +6122,7 @@ def test_class_management_service_allocates_students_to_class_with_school_scoped
             ('one', {'classID': 12, 'academic_year_id': 2026}),
             ('one', {'id': 2026}),
             ('all', [{'AdmNo': '1001'}, {'AdmNo': '1002'}]),
-            ('all', []),
+            ('all', [{'id': 90, 'student_id': '1001', 'academic_year_id': 2025, 'is_current': True}]),
         ]
     )
     service = ClassManagementService(connection, school_id=78)
@@ -5004,9 +6137,10 @@ def test_class_management_service_allocates_students_to_class_with_school_scoped
     class_lookup_query, class_lookup_params = connection.cursor_obj.executed[0]
     year_lookup_query, year_lookup_params = connection.cursor_obj.executed[1]
     students_lookup_query, students_lookup_params = connection.cursor_obj.executed[2]
-    duplicate_lookup_query, duplicate_lookup_params = connection.cursor_obj.executed[3]
-    first_insert_query, first_insert_params = connection.cursor_obj.executed[4]
-    second_insert_query, second_insert_params = connection.cursor_obj.executed[5]
+    allocation_lock_query, allocation_lock_params = connection.cursor_obj.executed[3]
+    old_allocation_update_query, old_allocation_update_params = connection.cursor_obj.executed[4]
+    first_insert_query, first_insert_params = connection.cursor_obj.executed[5]
+    second_insert_query, second_insert_params = connection.cursor_obj.executed[6]
 
     assert class_lookup_params == (12, 78)
     assert 'from classes where classid = %s and school_id = %s' in class_lookup_query.lower()
@@ -5014,12 +6148,102 @@ def test_class_management_service_allocates_students_to_class_with_school_scoped
     assert 'from academic_years where id = %s and school_id = %s' in year_lookup_query.lower()
     assert students_lookup_params == ('1001', '1002', 78)
     assert 'from studentinfo where admno in (%s, %s) and school_id = %s' in students_lookup_query.lower()
-    assert duplicate_lookup_params == (2026, '1001', '1002', 78)
-    assert 'from class_allocation where academic_year_id = %s and is_current = true and student_id in (%s, %s) and school_id = %s' in duplicate_lookup_query.lower()
+    assert allocation_lock_params == ('1001', '1002', 78)
+    assert 'from class_allocation where student_id in (%s, %s) and school_id = %s for update' in allocation_lock_query.lower()
+    assert old_allocation_update_params == (90, 78)
+    assert 'update class_allocation set is_current = false' in old_allocation_update_query.lower()
+    assert 'where id in (%s) and is_current = true and school_id = %s' in old_allocation_update_query.lower()
     assert 'insert into class_allocation' in first_insert_query.lower()
     assert first_insert_params == ('1001', 12, 2026, 78)
     assert 'insert into class_allocation' in second_insert_query.lower()
     assert second_insert_params == ('1002', 12, 2026, 78)
+
+
+def test_class_management_service_rejects_allocate_students_already_current_in_target_year():
+    connection = RecordingConnection(responses=[
+        ('one', {'classID': 12, 'academic_year_id': 2026}),
+        ('one', {'id': 2026}),
+        ('all', [{'AdmNo': '1001'}]),
+        ('all', [{
+            'id': 44, 'student_id': '1001', 'academic_year_id': 2026,
+            'is_current': True,
+        }]),
+    ])
+    service = ClassManagementService(connection, school_id=78)
+
+    with pytest.raises(ValidationError, match='already allocated in the selected academic year'):
+        service.allocate_students_to_class(12, ['1001'])
+
+    assert connection.begin_calls == 1
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert not any('INSERT INTO class_allocation' in query for query, _params in connection.cursor_obj.executed)
+
+
+def test_class_management_service_reactivates_existing_inactive_year_allocation():
+    connection = RecordingConnection(responses=[
+        ('one', {'classID': 12, 'academic_year_id': 2026}),
+        ('one', {'id': 2026}),
+        ('all', [{'AdmNo': '1001'}]),
+        ('all', [{
+            'id': 44, 'student_id': '1001', 'class_id': 9, 'academic_year_id': 2026,
+            'is_current': False,
+        }]),
+    ])
+    service = ClassManagementService(connection, school_id=78)
+
+    count = service.allocate_students_to_class(12, ['1001'], changed_by=21)
+
+    assert count == 1
+    assert connection.commit_calls == 1
+    assert connection.rollback_calls == 0
+    assert not any('INSERT INTO class_allocation' in query for query, _params in connection.cursor_obj.executed)
+    reactivation_query, reactivation_params = connection.cursor_obj.executed[-1]
+    assert reactivation_params == (12, 44, 78)
+    assert 'update class_allocation set class_id = %s, allocation_date = now(), is_current = true' in reactivation_query.lower()
+    movement_query, movement_params = _find_executed_query(
+        connection, 'insert into student_class_movement_history'
+    )
+    assert movement_params == (78, '1001', 2026, 9, 12, 'class_allocation', None, 21)
+    assert 'student_class_movement_history' in movement_query.lower()
+
+
+def test_class_management_service_rolls_back_bulk_allocation_after_partial_insert_failure():
+    class FailingAllocationCursor(RecordingCursor):
+        def __init__(self, responses=None):
+            super().__init__(responses)
+            self.allocation_insert_count = 0
+
+        def execute(self, query, params=None):
+            if 'insert into class_allocation' in query.lower():
+                self.allocation_insert_count += 1
+                if self.allocation_insert_count == 2:
+                    raise RuntimeError('simulated allocation insert failure')
+            super().execute(query, params)
+
+    class FailingAllocationConnection(RecordingConnection):
+        def __init__(self, responses=None):
+            super().__init__(responses)
+            self.cursor_obj = FailingAllocationCursor(responses)
+
+    connection = FailingAllocationConnection(responses=[
+        ('one', {'classID': 12, 'academic_year_id': 2026}),
+        ('one', {'id': 2026}),
+        ('all', [{'AdmNo': '1001'}, {'AdmNo': '1002'}]),
+        ('all', [
+            {'id': 90, 'student_id': '1001', 'academic_year_id': 2025, 'is_current': True},
+            {'id': 91, 'student_id': '1002', 'academic_year_id': 2025, 'is_current': True},
+        ]),
+    ])
+    service = ClassManagementService(connection, school_id=78)
+
+    with pytest.raises(RuntimeError, match='simulated allocation insert failure'):
+        service.allocate_students_to_class(12, ['1001', '1002'])
+
+    assert connection.commit_calls == 0
+    assert connection.rollback_calls == 1
+    assert any('update class_allocation set is_current = false' in query.lower() for query, _params in connection.cursor_obj.executed)
+    assert sum('insert into class_allocation' in query.lower() for query, _params in connection.cursor_obj.executed) == 1
 
 
 def test_class_management_service_rejects_allocate_students_to_class_for_foreign_student():

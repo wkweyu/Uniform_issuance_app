@@ -96,6 +96,53 @@ def test_class_teacher_cannot_access_class_outside_exam_or_tenant():
     assert connection.cursor_obj.executed[1][1] == (8, 99, 4)
 
 
+def test_class_teacher_can_resolve_student_in_historical_exam_year():
+    connection = AccessConnection([
+        ('all', []),
+        ('one', {'class_id': 12}),
+        ('one', {'academic_year_id': 2025}),
+        ('one', {'allowed': 1}),
+    ])
+    service = ExamAccessService(connection, school_id=4, user_id=20)
+
+    assert service.has_permission(
+        'report.student', exam_id=8, student_id='1001'
+    )
+
+    allocation_query, allocation_params = connection.cursor_obj.executed[1]
+    assert 'ca.academic_year_id = e.academic_year_id' in allocation_query
+    assert 'ca.is_current' not in allocation_query
+    assert allocation_params == (8, 4, '1001')
+    assert connection.cursor_obj.executed[3][1] == (20, 12, 2025, 4)
+
+
+def test_report_action_visibility_is_resolved_in_one_historical_school_scoped_query():
+    connection = AccessConnection([
+        ('all', []),
+        ('all', [{'exam_id': 8}]),
+    ])
+    service = ExamAccessService(connection, school_id=4, user_id=20)
+
+    reportable = service.get_student_report_exam_ids('1001', [8, 9])
+
+    assert reportable == {8}
+    query, params = connection.cursor_obj.executed[1]
+    assert 'ca.academic_year_id = e.academic_year_id' in query
+    assert 'ca.is_current' not in query
+    assert 'ct.is_active = TRUE' in query
+    assert params == (4, '1001', 20, 8, 9)
+
+
+def test_exam_administrator_can_see_all_requested_student_reports():
+    connection = AccessConnection([
+        ('all', [{'role_key': 'academic_administrator'}]),
+    ])
+    service = ExamAccessService(connection, school_id=4, user_id=20)
+
+    assert service.get_student_report_exam_ids('1001', [8, 9]) == {8, 9}
+    assert len(connection.cursor_obj.executed) == 1
+
+
 def test_subject_teacher_access_is_limited_to_allocated_subject():
     connection = AccessConnection([
         ('all', []),

@@ -5,6 +5,7 @@ import logging
 import uuid
 from core.audit import audit_log
 from core.tenancy import require_current_school_id
+from core.student_class_history import record_student_class_movement
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -113,19 +114,6 @@ class ClassManagementService:
         if not allocation:
             raise ValidationError("Class allocation not found for the active school.")
         return allocation
-
-    def _assert_students_not_allocated_in_academic_year(self, student_ids: List[int], academic_year_id: int) -> None:
-        filtered_ids = [student_id for student_id in student_ids if student_id is not None]
-        if not filtered_ids:
-            return
-        placeholders = ', '.join(['%s'] * len(filtered_ids))
-        self.cursor.execute(
-            f"SELECT student_id FROM class_allocation WHERE academic_year_id = %s AND is_current = TRUE AND student_id IN ({placeholders}) AND school_id = %s",
-            (academic_year_id, *filtered_ids, self.school_id),
-        )
-        already_allocated_ids = {str(row['student_id']) for row in self.cursor.fetchall()}
-        if already_allocated_ids:
-            raise ValidationError("One or more students are already allocated in the selected academic year.")
 
     def _assert_subjects_belong_to_class(self, class_id: int, subject_ids: List[int]) -> None:
         filtered_ids = [subject_id for subject_id in subject_ids if subject_id is not None]
@@ -418,32 +406,194 @@ class ClassManagementService:
             raise e
 
     @audit_log('promote_students')
-    def promote_students(self, old_class_id: int, new_class_id: int, promoted_by: int, notes: str) -> Dict:
+    def promote_students(
+        self,
+        old_class_id: int,
+        new_class_id: int,
+        promoted_by: int,
+        notes: str,
+        student_ids: Optional[List[str]] = None,
+        progression_type: str = 'PROMOTION',
+    ) -> Dict:
+        if old_class_id == new_class_id:
+            raise PromotionError("Choose different source and destination classes.")
+
+        progression_type = str(progression_type or 'PROMOTION').strip().upper()
+        if progression_type not in ('PROMOTION', 'REPETITION'):
+            raise PromotionError("Choose promotion or grade repetition.")
+
+        selected_student_ids = None
+        if student_ids is not None:
+            if not isinstance(student_ids, (list, tuple)):
+                raise PromotionError("Selected students must be provided as a list.")
+            selected_student_ids = []
+            for student_id in student_ids:
+                normalized_id = str(student_id or '').strip()
+                if not normalized_id:
+                    raise PromotionError("Each selected student must have a valid admission number.")
+                if normalized_id not in selected_student_ids:
+                    selected_student_ids.append(normalized_id)
+            if not selected_student_ids:
+                raise PromotionError("Select at least one student to promote.")
+
         batch_id = str(uuid.uuid4())[:8]
-        # (Simplified logic from previous version for brevity but keep important parts)
-        self.cursor.execute("SELECT c.*, ay.year FROM classes c JOIN academic_years ay ON c.academic_year_id = ay.id WHERE c.classID = %s AND c.school_id = %s", (old_class_id, self.school_id))
-        old_class = self.cursor.fetchone()
-        self.cursor.execute("SELECT c.*, ay.year, ay.id as ay_id FROM classes c JOIN academic_years ay ON c.academic_year_id = ay.id WHERE c.classID = %s AND c.school_id = %s", (new_class_id, self.school_id))
-        new_class = self.cursor.fetchone()
-
-        if not old_class or not new_class: raise PromotionError("Classes not found.")
-
-        self.cursor.execute("SELECT id, student_id FROM class_allocation WHERE class_id = %s AND is_current = TRUE AND school_id = %s", (old_class_id, self.school_id))
-        students = self.cursor.fetchall()
-
         self.connection.begin()
         try:
-            for student in students:
-                self.cursor.execute("INSERT INTO class_allocation (student_id, class_id, academic_year_id, allocation_date, promoted_from_id, is_current, school_id) VALUES (%s, %s, %s, NOW(), %s, TRUE, %s)",
-                                 (student['student_id'], new_class_id, new_class['ay_id'], student['id'], self.school_id))
-            self.cursor.execute("UPDATE class_allocation SET is_current = FALSE WHERE class_id = %s AND is_current = TRUE AND school_id = %s", (old_class_id, self.school_id))
-            self.cursor.execute("INSERT INTO class_promotion_log (batch_id, old_class_id, new_class_id, student_count, promotion_date, promoted_by, notes, school_id) VALUES (%s, %s, %s, %s, CURDATE(), %s, %s, %s)",
-                             (batch_id, old_class_id, new_class_id, len(students), promoted_by, notes, self.school_id))
+            self.cursor.execute("""
+                SELECT c.classID, c.academic_year_id, c.class_name,
+                       c.class_group_code, ay.year
+                FROM classes c
+                JOIN academic_years ay ON ay.id = c.academic_year_id
+                    AND ay.school_id = c.school_id
+                WHERE c.classID = %s AND c.school_id = %s AND c.is_active = TRUE
+                FOR UPDATE
+            """, (old_class_id, self.school_id))
+            old_class = self.cursor.fetchone()
+            self.cursor.execute("""
+                SELECT c.classID, c.academic_year_id, c.class_name,
+                       c.class_group_code, ay.year
+                FROM classes c
+                JOIN academic_years ay ON ay.id = c.academic_year_id
+                    AND ay.school_id = c.school_id
+                WHERE c.classID = %s AND c.school_id = %s AND c.is_active = TRUE
+                FOR UPDATE
+            """, (new_class_id, self.school_id))
+            new_class = self.cursor.fetchone()
+
+            if not old_class or not new_class:
+                raise PromotionError("Source or destination class was not found as an active class for the active school.")
+
+            try:
+                old_year = int(old_class['year'])
+                new_year = int(new_class['year'])
+            except (KeyError, TypeError, ValueError):
+                raise PromotionError("The source or destination academic year is invalid.") from None
+            if new_year != old_year + 1:
+                raise PromotionError("The destination class must belong to the academic year immediately after the source year.")
+
+            if progression_type == 'REPETITION':
+                source_class_name = str(old_class.get('class_name') or '').strip()
+                destination_class_name = str(new_class.get('class_name') or '').strip()
+                source_group_code = str(old_class.get('class_group_code') or '').strip()
+                destination_group_code = str(new_class.get('class_group_code') or '').strip()
+                if (
+                    not source_class_name
+                    or source_class_name.casefold() != destination_class_name.casefold()
+                    or not source_group_code
+                    or source_group_code.casefold() != destination_group_code.casefold()
+                ):
+                    raise PromotionError(
+                        "Grade repetition requires the same configured class name and class group in the next academic year."
+                    )
+
+            source_allocation_query = """
+                SELECT id, student_id
+                FROM class_allocation
+                WHERE class_id = %s AND is_current = TRUE AND school_id = %s
+            """
+            source_allocation_params = [old_class_id, self.school_id]
+            if selected_student_ids is not None:
+                placeholders = ', '.join(['%s'] * len(selected_student_ids))
+                source_allocation_query += f" AND student_id IN ({placeholders})"
+                source_allocation_params.extend(selected_student_ids)
+            source_allocation_query += " FOR UPDATE"
+            self.cursor.execute(source_allocation_query, tuple(source_allocation_params))
+            source_allocations = self.cursor.fetchall()
+            if not source_allocations:
+                if selected_student_ids is not None:
+                    raise PromotionError("None of the selected students are currently allocated to the source class.")
+                raise PromotionError("The source class has no currently allocated students to promote.")
+
+            student_ids = [allocation['student_id'] for allocation in source_allocations]
+            if selected_student_ids is not None:
+                found_student_ids = {str(student_id) for student_id in student_ids}
+                if any(student_id not in found_student_ids for student_id in selected_student_ids):
+                    raise PromotionError(
+                        "One or more selected students are no longer currently allocated to the source class. Reload the roster and try again."
+                    )
+            self._assert_students_belong_to_school(student_ids)
+            placeholders = ', '.join(['%s'] * len(student_ids))
+            self.cursor.execute(
+                f"SELECT student_id FROM class_allocation "
+                f"WHERE academic_year_id = %s AND student_id IN ({placeholders}) "
+                "AND school_id = %s FOR UPDATE",
+                (new_class['academic_year_id'], *student_ids, self.school_id),
+            )
+            existing_destination_allocations = self.cursor.fetchall()
+            if existing_destination_allocations:
+                raise PromotionError("One or more students already have an allocation in the destination academic year.")
+
+            self.cursor.execute(
+                "SELECT subject_id FROM class_subjects "
+                "WHERE class_id = %s AND is_active = TRUE AND school_id = %s",
+                (new_class_id, self.school_id),
+            )
+            destination_subject_rows = self.cursor.fetchall()
+            destination_subject_ids = list(dict.fromkeys(
+                row['subject_id'] for row in destination_subject_rows
+            ))
+            if destination_subject_ids:
+                self._assert_subjects_belong_to_school(destination_subject_ids)
+
+            for allocation in source_allocations:
+                self.cursor.execute("""
+                    INSERT INTO class_allocation
+                        (student_id, class_id, academic_year_id, allocation_date,
+                         promoted_from_id, is_current, school_id)
+                    VALUES (%s, %s, %s, NOW(), %s, TRUE, %s)
+                """, (
+                    allocation['student_id'], new_class_id,
+                    new_class['academic_year_id'], allocation['id'], self.school_id,
+                ))
+                new_allocation_id = self.cursor.lastrowid
+                for subject_id in destination_subject_ids:
+                    self.cursor.execute("""
+                        INSERT INTO student_subjects
+                            (class_allocation_id, subject_id, enrollment_date, is_active, school_id)
+                        VALUES (%s, %s, NOW(), TRUE, %s)
+                        ON DUPLICATE KEY UPDATE is_active = TRUE
+                    """, (new_allocation_id, subject_id, self.school_id))
+
+            allocation_ids = [allocation['id'] for allocation in source_allocations]
+            allocation_placeholders = ', '.join(['%s'] * len(allocation_ids))
+            self.cursor.execute(
+                f"UPDATE class_allocation SET is_current = FALSE "
+                f"WHERE id IN ({allocation_placeholders}) AND is_current = TRUE AND school_id = %s",
+                (*allocation_ids, self.school_id),
+            )
+
+            self.cursor.execute("""
+                INSERT INTO class_promotion_log
+                    (batch_id, old_class_id, new_class_id, student_count, promotion_date,
+                     promoted_by, notes, school_id)
+                VALUES (%s, %s, %s, %s, CURDATE(), %s, %s, %s)
+            """, (
+                batch_id, old_class_id, new_class_id, len(source_allocations),
+                promoted_by,
+                (
+                    f"Grade repetition: {notes}"
+                    if progression_type == 'REPETITION' and str(notes or '').strip()
+                    else 'Grade repetition'
+                    if progression_type == 'REPETITION'
+                    else notes
+                ),
+                self.school_id,
+            ))
             self.connection.commit()
-            return {'success': True, 'students_promoted': len(students), 'message': f"Promoted {len(students)} students."}
-        except Exception as e:
+            if progression_type == 'REPETITION':
+                return {
+                    'success': True,
+                    'students_repeated': len(source_allocations),
+                    'message': f"Repeated {len(source_allocations)} student(s) in the same configured grade.",
+                }
+            return {
+                'success': True,
+                'students_promoted': len(source_allocations),
+                'message': f"Promoted {len(source_allocations)} student(s).",
+            }
+        except Exception:
             self.connection.rollback()
-            raise e
+            raise
 
     def get_all_streams(self) -> List[Dict]:
         self.cursor.execute("SELECT id, code, name, is_active FROM stream_settings WHERE school_id = %s ORDER BY code", (self.school_id,))
@@ -799,7 +949,13 @@ class ClassManagementService:
             self.connection.rollback()
             raise e
 
-    def allocate_students_to_class(self, class_id: int, student_ids: List[int], academic_year_id: Optional[int] = None) -> int:
+    def allocate_students_to_class(
+        self,
+        class_id: int,
+        student_ids: List[int],
+        academic_year_id: Optional[int] = None,
+        changed_by: Optional[int] = None,
+    ) -> int:
         class_row = self._assert_class_belongs_to_school(class_id)
         resolved_academic_year_id = academic_year_id or class_row['academic_year_id']
         if not resolved_academic_year_id:
@@ -811,15 +967,77 @@ class ClassManagementService:
         unique_student_ids = list(dict.fromkeys(self._assert_students_belong_to_school(student_ids)))
         if not unique_student_ids:
             return 0
-        self._assert_students_not_allocated_in_academic_year(unique_student_ids, resolved_academic_year_id)
 
+        placeholders = ', '.join(['%s'] * len(unique_student_ids))
         self.connection.begin()
         try:
+            self.cursor.execute(
+                f"SELECT id, student_id, class_id, academic_year_id, is_current FROM class_allocation "
+                f"WHERE student_id IN ({placeholders}) AND school_id = %s FOR UPDATE",
+                (*unique_student_ids, self.school_id),
+            )
+            existing_allocations = self.cursor.fetchall()
+            current_in_target_year = [
+                allocation for allocation in existing_allocations
+                if allocation['academic_year_id'] == resolved_academic_year_id
+                and allocation['is_current']
+            ]
+            if current_in_target_year:
+                raise ValidationError("One or more students are already allocated in the selected academic year.")
+
+            allocations_by_student_and_year = {}
+            for allocation in existing_allocations:
+                key = (str(allocation['student_id']), allocation['academic_year_id'])
+                allocations_by_student_and_year.setdefault(key, []).append(allocation)
+
+            target_allocations = {}
             for student_id in unique_student_ids:
-                self.cursor.execute(
-                    "INSERT INTO class_allocation (student_id, class_id, academic_year_id, allocation_date, is_current, school_id) VALUES (%s, %s, %s, NOW(), TRUE, %s)",
-                    (student_id, class_id, resolved_academic_year_id, self.school_id),
+                rows = allocations_by_student_and_year.get(
+                    (str(student_id), resolved_academic_year_id), []
                 )
+                if len(rows) > 1:
+                    raise ValidationError(
+                        "Duplicate allocation history exists for a selected student and academic year; reconcile it before allocation."
+                    )
+                if rows:
+                    target_allocations[str(student_id)] = rows[0]
+
+            prior_current_ids = [
+                allocation['id'] for allocation in existing_allocations
+                if allocation['is_current']
+                and allocation['academic_year_id'] != resolved_academic_year_id
+            ]
+            if prior_current_ids:
+                prior_placeholders = ', '.join(['%s'] * len(prior_current_ids))
+                self.cursor.execute(
+                    f"UPDATE class_allocation SET is_current = FALSE "
+                    f"WHERE id IN ({prior_placeholders}) AND is_current = TRUE AND school_id = %s",
+                    (*prior_current_ids, self.school_id),
+                )
+
+            for student_id in unique_student_ids:
+                previous_target_allocation = target_allocations.get(str(student_id))
+                if previous_target_allocation:
+                    record_student_class_movement(
+                        self.cursor,
+                        school_id=self.school_id,
+                        student_id=student_id,
+                        academic_year_id=resolved_academic_year_id,
+                        from_class_id=previous_target_allocation.get('class_id'),
+                        to_class_id=class_id,
+                        movement_source='class_allocation',
+                        changed_by=changed_by,
+                    )
+                    self.cursor.execute(
+                        "UPDATE class_allocation SET class_id = %s, allocation_date = NOW(), is_current = TRUE "
+                        "WHERE id = %s AND school_id = %s",
+                        (class_id, previous_target_allocation['id'], self.school_id),
+                    )
+                else:
+                    self.cursor.execute(
+                        "INSERT INTO class_allocation (student_id, class_id, academic_year_id, allocation_date, is_current, school_id) VALUES (%s, %s, %s, NOW(), TRUE, %s)",
+                        (student_id, class_id, resolved_academic_year_id, self.school_id),
+                    )
             self.connection.commit()
             return len(unique_student_ids)
         except Exception as e:
@@ -879,7 +1097,42 @@ class ClassManagementService:
         return self.cursor.fetchall()
 
     def get_classes_by_year(self, year_id: int) -> List[Dict]:
-        self.cursor.execute("SELECT classID, display_name, class_group_code, stream_code FROM classes WHERE academic_year_id = %s AND is_active = TRUE AND school_id = %s ORDER BY display_name", (year_id, self.school_id))
+        self.cursor.execute("""
+            SELECT c.classID, c.display_name, c.class_group_code, c.stream_code,
+                   COUNT(DISTINCT ca.student_id) AS current_student_count
+            FROM classes c
+            LEFT JOIN class_allocation ca ON ca.class_id = c.classID
+                AND ca.is_current = TRUE AND ca.school_id = c.school_id
+            JOIN academic_years ay ON ay.id = c.academic_year_id
+                AND ay.school_id = c.school_id
+            WHERE c.academic_year_id = %s AND c.is_active = TRUE AND c.school_id = %s
+            GROUP BY c.classID, c.display_name, c.class_group_code, c.stream_code
+            ORDER BY c.display_name
+        """, (year_id, self.school_id))
+        return self.cursor.fetchall()
+
+    def get_current_students_in_class(self, class_id: int) -> List[Dict]:
+        """Return a school-scoped current roster for the promotion selector."""
+        self.cursor.execute(
+            "SELECT classID FROM classes "
+            "WHERE classID = %s AND school_id = %s AND is_active = TRUE",
+            (class_id, self.school_id),
+        )
+        if not self.cursor.fetchone():
+            raise ValidationError("Class not found as an active class for the active school.")
+
+        self.cursor.execute("""
+            SELECT DISTINCT si.AdmNo AS student_id,
+                   CONCAT_WS(' ', NULLIF(TRIM(si.FName), ''),
+                                  NULLIF(TRIM(si.MName), ''),
+                                  NULLIF(TRIM(si.SName), '')) AS full_name
+            FROM class_allocation ca
+            JOIN studentinfo si ON si.AdmNo = ca.student_id
+                AND si.school_id = ca.school_id
+            WHERE ca.class_id = %s AND ca.is_current = TRUE
+              AND ca.school_id = %s
+            ORDER BY full_name, si.AdmNo
+        """, (class_id, self.school_id))
         return self.cursor.fetchall()
 
     def remove_student_from_class(self, allocation_id: int):

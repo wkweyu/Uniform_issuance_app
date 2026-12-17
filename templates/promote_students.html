@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Promote Students{% endblock %}
+{% block title %}Academic Progression{% endblock %}
 
 {% block content %}
 <!-- Breadcrumb Navigation -->
@@ -8,16 +8,16 @@
   <ol class="flex items-center space-x-2">
     <li><a href="{{ url_for('index') }}" class="text-blue-600 hover:underline">Dashboard</a></li>
     <li class="text-gray-400">/</li>
-    <li><a href="{{ url_for('manage_classes') }}" class="text-blue-600 hover:underline">Classes</a></li>
+    <li><a href="{{ url_for('classes.manage_classes') }}" class="text-blue-600 hover:underline">Classes</a></li>
     <li class="text-gray-400">/</li>
-    <li class="text-gray-600">Promote Students</li>
+    <li class="text-gray-600">Academic Progression</li>
   </ol>
 </nav>
 
 <div class="container mx-auto px-4 py-8 max-w-3xl">
     <div class="mb-6">
-        <h1 class="text-3xl font-bold text-gray-800">🚀 Promote Students</h1>
-        <p class="text-gray-600 mt-2">Promote all students from one class to another (atomic operation with audit trail)</p>
+        <h1 class="text-3xl font-bold text-gray-800">Academic Progression</h1>
+        <p class="text-gray-600 mt-2">Promote or repeat learners through the existing class allocation workflow.</p>
     </div>
 
     <div class="bg-white rounded-lg shadow p-6">
@@ -28,10 +28,22 @@
             <div class="bg-yellow-50 border border-yellow-200 rounded p-4 mb-6">
                 <h3 class="font-semibold text-yellow-900 mb-2">⚠️ Important</h3>
                 <p class="text-sm text-yellow-800">
-                    Promotion will move <strong>ALL students</strong> from the source class to the destination class.
-                    This operation is atomic and cannot be partially rolled back. Ensure you have a backup.
+                    The operation creates a destination-year allocation, enrolls the learner(s) in that class's configured subjects,
+                    and closes the matching source allocation in one transaction. Source and destination years must be consecutive.
                 </p>
             </div>
+
+            <fieldset class="space-y-3">
+                <legend class="block text-sm font-medium text-gray-700 mb-2">Progression decision</legend>
+                <label class="flex items-start gap-3 rounded border border-gray-200 p-3 cursor-pointer">
+                    <input type="radio" name="progression_type" value="PROMOTION" checked class="mt-1">
+                    <span><strong>Promote</strong><span class="block text-sm text-gray-600">Place learners in the appropriate configured class for the next academic year.</span></span>
+                </label>
+                <label class="flex items-start gap-3 rounded border border-gray-200 p-3 cursor-pointer">
+                    <input type="radio" name="progression_type" value="REPETITION" class="mt-1">
+                    <span><strong>Repeat grade</strong><span class="block text-sm text-gray-600">The destination must have the same configured class name and class group in the next academic year.</span></span>
+                </label>
+            </fieldset>
 
             <!-- Source Class Selection -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -87,10 +99,36 @@
                 </div>
             </div>
 
+            <fieldset class="space-y-3">
+                <legend class="block text-sm font-medium text-gray-700 mb-2">Learners to process</legend>
+                <label class="flex items-start gap-3 rounded border border-gray-200 p-3 cursor-pointer">
+                    <input type="radio" name="promotion_scope" value="all" checked class="mt-1" onchange="updatePromotionScope()">
+                    <span><strong>Entire source class</strong><span class="block text-sm text-gray-600">Keep the existing whole-class promotion workflow.</span></span>
+                </label>
+                <label class="flex items-start gap-3 rounded border border-gray-200 p-3 cursor-pointer">
+                    <input type="radio" name="promotion_scope" value="selected" class="mt-1" onchange="updatePromotionScope()">
+                    <span><strong>Selected students</strong><span class="block text-sm text-gray-600">Use this for individual progression or a smaller approved group.</span></span>
+                </label>
+            </fieldset>
+
+            <section id="studentSelectionPanel" class="hidden rounded border border-blue-200 bg-blue-50 p-4" aria-labelledby="studentSelectionHeading">
+                <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+                    <div>
+                        <h3 id="studentSelectionHeading" class="font-semibold text-blue-900">Select current students</h3>
+                        <p id="studentSelectionStatus" class="text-sm text-blue-800" role="status" aria-live="polite">Choose a source class to load its current roster.</p>
+                    </div>
+                    <p id="studentSelectionCount" class="text-sm font-semibold text-blue-900">0 selected</p>
+                </div>
+                <label for="studentSearch" class="sr-only">Filter source class roster</label>
+                <input id="studentSearch" type="search" autocomplete="off" placeholder="Find by student name or admission number"
+                       class="w-full px-3 py-2 mb-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <div id="studentSelectionList" class="max-h-72 overflow-y-auto rounded border border-gray-200 bg-white divide-y divide-gray-100" role="group" aria-label="Current source class roster"></div>
+            </section>
+
             <!-- Promotion Notes -->
             <div>
                 <label for="notes" class="block text-sm font-medium text-gray-700 mb-2">
-                    Promotion Notes (Optional)
+                    Progression Notes (Optional)
                 </label>
                 <textarea name="notes" id="notes" rows="3" placeholder="e.g., Annual promotion, end of year 2025"
                           class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"></textarea>
@@ -99,7 +137,7 @@
 
             <!-- Promotion Summary -->
             <div class="bg-blue-50 border border-blue-200 rounded p-4">
-                <h4 class="font-semibold text-blue-900 mb-2">Promotion Summary</h4>
+                <h4 class="font-semibold text-blue-900 mb-2">Progression Summary</h4>
                 <p class="text-sm text-blue-800">
                     <strong>Source:</strong> <span id="source_summary">Select classes above</span>
                 </p>
@@ -107,16 +145,16 @@
                     <strong>Destination:</strong> <span id="dest_summary">Select classes above</span>
                 </p>
                 <p class="text-sm text-blue-800 mt-2">
-                    ℹ️ Student count will be shown after class selection
+                    ℹ️ Student count reflects current school-scoped allocations and is rechecked before commit.
                 </p>
             </div>
 
             <!-- Form Actions -->
             <div class="flex gap-3 pt-4">
                 <button type="submit" class="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 px-4 rounded">
-                    🔄 Promote Students
+                    Process Progression
                 </button>
-                <a href="{{ url_for('manage_classes') }}" class="flex-1 bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded text-center">
+                <a href="{{ url_for('classes.manage_classes') }}" class="flex-1 bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded text-center">
                     Cancel
                 </a>
             </div>
@@ -125,23 +163,31 @@
 
     <!-- Info Card -->
     <div class="mt-6 bg-gray-50 border border-gray-200 rounded p-4">
-        <h3 class="font-semibold text-gray-800 mb-2">ℹ️ About Promotion</h3>
+        <h3 class="font-semibold text-gray-800 mb-2">About Progression</h3>
         <ul class="text-sm text-gray-700 space-y-1">
-            <li>• Promotion is an <strong>atomic operation</strong> — all students move or none do</li>
+            <li>• Progression is an <strong>atomic operation</strong> — the selected learners move or none do</li>
             <li>• Source and destination must be in consecutive academic years</li>
-            <li>• Promotion history is automatically recorded in the audit log</li>
-            <li>• Student subject allocations are automatically copied to new class</li>
+            <li>• The selected decision is recorded in the existing promotion log; repetition requires a matching configured class and class group</li>
+            <li>• Students are enrolled in the destination class's configured subjects</li>
             <li>• Promoter ID and timestamp are recorded for compliance</li>
         </ul>
     </div>
 </div>
 
 <script>
+    const studentsByClassUrl = "{{ url_for('classes.get_students_by_class') }}";
+    let sourceRosterClassId = null;
+    let sourceRoster = [];
+    let rosterRequestSequence = 0;
+
     // Fetch classes for a given year
     async function updateSourceClasses() {
         const yearId = document.getElementById('old_academic_year').value;
+        const select = document.getElementById('old_class_id');
+        select.replaceChildren(new Option('-- Select Class --', ''));
+        updateSourceSummary();
+        if (isSelectedPromotion()) loadSourceStudents();
         if (!yearId) {
-            document.getElementById('old_class_id').innerHTML = '<option value="">-- Select Class --</option>';
             return;
         }
         
@@ -150,15 +196,17 @@
             const data = await response.json();
             
             if (data.success) {
-                const select = document.getElementById('old_class_id');
-                select.innerHTML = '<option value="">-- Select Class --</option>';
                 data.classes.forEach(cls => {
                     const option = document.createElement('option');
                     option.value = cls.classID;
                     option.textContent = cls.display_name;
+                    option.dataset.studentCount = cls.current_student_count || 0;
                     select.appendChild(option);
                 });
                 updateSourceSummary();
+                if (isSelectedPromotion()) loadSourceStudents();
+            } else {
+                console.error(data.error || 'Could not load source classes.');
             }
         } catch (e) {
             console.error('Error fetching classes:', e);
@@ -167,8 +215,10 @@
 
     async function updateDestinationClasses() {
         const yearId = document.getElementById('new_academic_year').value;
+        const select = document.getElementById('new_class_id');
+        select.replaceChildren(new Option('-- Select Class --', ''));
+        updateDestSummary();
         if (!yearId) {
-            document.getElementById('new_class_id').innerHTML = '<option value="">-- Select Class --</option>';
             return;
         }
         
@@ -177,15 +227,16 @@
             const data = await response.json();
             
             if (data.success) {
-                const select = document.getElementById('new_class_id');
-                select.innerHTML = '<option value="">-- Select Class --</option>';
                 data.classes.forEach(cls => {
                     const option = document.createElement('option');
                     option.value = cls.classID;
                     option.textContent = cls.display_name;
+                    option.dataset.studentCount = cls.current_student_count || 0;
                     select.appendChild(option);
                 });
                 updateDestSummary();
+            } else {
+                console.error(data.error || 'Could not load destination classes.');
             }
         } catch (e) {
             console.error('Error fetching classes:', e);
@@ -194,7 +245,10 @@
 
     function updateSourceSummary() {
         const select = document.getElementById('old_class_id');
-        const text = select.options[select.selectedIndex].text || 'Select class';
+        const option = select.options[select.selectedIndex];
+        const text = option && option.value
+            ? `${option.text} — ${option.dataset.studentCount || 0} currently allocated students`
+            : 'Select class';
         document.getElementById('source_summary').textContent = text;
     }
 
@@ -204,15 +258,146 @@
         document.getElementById('dest_summary').textContent = text;
     }
 
+    function isSelectedPromotion() {
+        return document.querySelector('input[name="promotion_scope"][value="selected"]').checked;
+    }
+
+    function updatePromotionScope() {
+        const panel = document.getElementById('studentSelectionPanel');
+        panel.classList.toggle('hidden', !isSelectedPromotion());
+        if (isSelectedPromotion()) loadSourceStudents();
+    }
+
+    async function loadSourceStudents() {
+        const classId = document.getElementById('old_class_id').value;
+        const list = document.getElementById('studentSelectionList');
+        const status = document.getElementById('studentSelectionStatus');
+        const requestSequence = ++rosterRequestSequence;
+        sourceRosterClassId = null;
+        sourceRoster = [];
+        list.replaceChildren();
+        updateSelectedCount();
+
+        if (!classId) {
+            status.textContent = 'Choose a source class to load its current roster.';
+            return;
+        }
+
+        status.textContent = 'Loading current roster…';
+        try {
+            const response = await fetch(`${studentsByClassUrl}?class_id=${encodeURIComponent(classId)}`, {
+                headers: { 'Accept': 'application/json' }
+            });
+            const data = await response.json();
+            if (requestSequence !== rosterRequestSequence) return;
+            if (!response.ok || !data.success) {
+                throw new Error(data.error || 'Could not load this class roster.');
+            }
+
+            sourceRoster = Array.isArray(data.students) ? data.students : [];
+            sourceRosterClassId = classId;
+            renderSourceRoster();
+            status.textContent = sourceRoster.length
+                ? `${sourceRoster.length} currently allocated student(s). Selection is revalidated before promotion.`
+                : 'This class has no currently allocated students.';
+        } catch (error) {
+            if (requestSequence !== rosterRequestSequence) return;
+            status.textContent = error.message || 'Could not load this class roster. Try again.';
+        }
+    }
+
+    function renderSourceRoster() {
+        const list = document.getElementById('studentSelectionList');
+        list.replaceChildren();
+
+        sourceRoster.forEach(student => {
+            const admissionNo = String(student.student_id || '').trim();
+            if (!admissionNo) return;
+            const fullName = String(student.full_name || '').trim() || 'Name not recorded';
+            const searchable = `${fullName} ${admissionNo}`.toLocaleLowerCase();
+            const label = document.createElement('label');
+            label.className = 'flex items-center gap-3 px-3 py-2 hover:bg-blue-50';
+            label.dataset.search = searchable;
+
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.name = 'student_ids';
+            checkbox.value = admissionNo;
+            checkbox.className = 'student-promotion-choice';
+            checkbox.addEventListener('change', updateSelectedCount);
+
+            const identity = document.createElement('span');
+            identity.className = 'min-w-0';
+            const name = document.createElement('span');
+            name.className = 'block font-medium text-gray-800';
+            name.textContent = fullName;
+            const number = document.createElement('span');
+            number.className = 'block text-xs text-gray-600';
+            number.textContent = `Admission No. ${admissionNo}`;
+            identity.append(name, number);
+            label.append(checkbox, identity);
+            list.append(label);
+        });
+        updateSelectedCount();
+    }
+
+    function filterSourceRoster() {
+        const search = document.getElementById('studentSearch').value.trim().toLocaleLowerCase();
+        document.querySelectorAll('#studentSelectionList label').forEach(label => {
+            label.hidden = Boolean(search && !label.dataset.search.includes(search));
+        });
+    }
+
+    function updateSelectedCount() {
+        const count = document.querySelectorAll('.student-promotion-choice:checked').length;
+        document.getElementById('studentSelectionCount').textContent = `${count} selected`;
+    }
+
     function confirmPromotion() {
-        const oldClass = document.getElementById('old_class_id').options[document.getElementById('old_class_id').selectedIndex].text;
-        const newClass = document.getElementById('new_class_id').options[document.getElementById('new_class_id').selectedIndex].text;
-        
-        return confirm(`⚠️ CONFIRM PROMOTION\n\nMove students from:\n${oldClass}\n\nTo:\n${newClass}\n\nThis operation cannot be undone without restoring from backup.`);
+        const oldSelect = document.getElementById('old_class_id');
+        const newSelect = document.getElementById('new_class_id');
+        const oldClass = oldSelect.options[oldSelect.selectedIndex].text;
+        const newClass = newSelect.options[newSelect.selectedIndex].text;
+        const sourceOption = oldSelect.selectedOptions[0];
+        const promotionScope = document.querySelector('input[name="promotion_scope"]:checked').value;
+        const progressionType = document.querySelector('input[name="progression_type"]:checked').value;
+        const actionLabel = progressionType === 'REPETITION' ? 'Repeat grade for' : 'Promote';
+        const studentCount = promotionScope === 'selected'
+            ? document.querySelectorAll('.student-promotion-choice:checked').length
+            : (sourceOption ? sourceOption.dataset.studentCount || '0' : '0');
+
+        if (!oldSelect.value || !newSelect.value) {
+            alert('Select both a source class and a destination class.');
+            return false;
+        }
+        if (promotionScope === 'selected') {
+            if (sourceRosterClassId !== oldSelect.value) {
+                alert('The source roster has not loaded. Reload it and select the students again.');
+                return false;
+            }
+            if (studentCount < 1) {
+                alert('Select at least one student to process.');
+                return false;
+            }
+        }
+
+        return confirm(`CONFIRM ${progressionType === 'REPETITION' ? 'GRADE REPETITION' : 'PROMOTION'}
+
+${actionLabel} ${studentCount} currently allocated student(s) from:
+${oldClass}
+
+To:
+${newClass}
+
+The server will validate the academic year, same-grade repetition rules, and destination allocations before committing.`);
     }
 
     // Update summaries when selections change
     document.getElementById('old_class_id').addEventListener('change', updateSourceSummary);
+    document.getElementById('old_class_id').addEventListener('change', () => {
+        if (isSelectedPromotion()) loadSourceStudents();
+    });
     document.getElementById('new_class_id').addEventListener('change', updateDestSummary);
+    document.getElementById('studentSearch').addEventListener('input', filterSourceRoster);
 </script>
 {% endblock %}

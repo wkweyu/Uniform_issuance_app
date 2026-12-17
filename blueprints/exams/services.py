@@ -241,11 +241,21 @@ class ExamManagementService:
             raise ExamManagementError("Subject is not enrolled for this student.")
         return row['class_id']
 
-    def get_exam_subjects_for_class(self, exam_id: int, class_id: int) -> List[Dict]:
+    def get_exam_subjects_for_class(
+        self,
+        exam_id: int,
+        class_id: int,
+        *,
+        include_historical: bool = False,
+    ) -> List[Dict]:
         """Return subjects eligible for this exam class under student enrollment rules."""
-        cache_key = (exam_id, class_id)
+        cache_key = (exam_id, class_id, include_historical)
         if cache_key in self._exam_subjects_cache:
             return self._exam_subjects_cache[cache_key]
+
+        current_allocation_clause = (
+            "" if include_historical else " AND ca.is_current = TRUE"
+        )
 
         class_info = self._get_exam_class_details(exam_id, class_id)
         class_subjects = self._get_active_class_subjects(class_id)
@@ -254,24 +264,24 @@ class ExamManagementService:
             return []
 
         self.cursor.execute(
-            """
+            f"""
             SELECT DISTINCT ss.subject_id
             FROM class_allocation ca
             JOIN student_subjects ss
               ON ss.class_allocation_id = ca.id AND ss.school_id = ca.school_id
              AND ss.is_active = TRUE
             WHERE ca.class_id = %s AND ca.academic_year_id = %s
-              AND ca.is_current = TRUE AND ca.school_id = %s
+              {current_allocation_clause} AND ca.school_id = %s
             """,
             (class_id, class_info['exam_academic_year_id'], self.school_id),
         )
         enrolled_subject_ids = {row['subject_id'] for row in self.cursor.fetchall()}
         self.cursor.execute(
-            """
+            f"""
             SELECT COUNT(*) as count
             FROM class_allocation ca
             WHERE ca.class_id = %s AND ca.academic_year_id = %s
-              AND ca.is_current = TRUE AND ca.school_id = %s
+              {current_allocation_clause} AND ca.school_id = %s
               AND NOT EXISTS (
                   SELECT 1 FROM student_subjects ss
                   WHERE ss.class_allocation_id = ca.id
@@ -289,7 +299,7 @@ class ExamManagementService:
                 subject for subject in class_subjects
                 if subject['id'] in enrolled_subject_ids or fallback_student_count > 0
             ]
-        self._exam_subjects_cache[cache_key] = res
+            self._exam_subjects_cache[cache_key] = res
         return res
 
     def get_exam_subjects_status(self, exam_id: int, class_id: int) -> List[Dict]:
@@ -1640,7 +1650,7 @@ class ExamManagementService:
             JOIN classes c ON ec.class_id = c.classID AND ec.school_id = c.school_id
             JOIN class_subjects cs ON c.classID = cs.class_id AND c.school_id = cs.school_id
             JOIN subjects s ON cs.subject_id = s.subjectNo AND cs.school_id = s.school_id
-            JOIN class_allocation ca ON c.classID = ca.class_id AND ca.is_current = TRUE AND c.school_id = ca.school_id
+            JOIN class_allocation ca ON c.classID = ca.class_id AND c.school_id = ca.school_id
             JOIN studentinfo si ON ca.student_id = si.AdmNo AND ca.school_id = si.school_id
             LEFT JOIN exam_marks em ON em.exam_id = ec.exam_id
                                     AND em.student_id = si.AdmNo
@@ -2533,16 +2543,21 @@ class ExamManagementService:
         class_id: int,
         academic_year_id: int,
         scale_id: Optional[int],
+        *,
+        include_historical: bool = False,
     ) -> Dict[str, Dict[int, Dict]]:
+        current_allocation_clause = (
+            "" if include_historical else " AND ca.is_current = TRUE"
+        )
         self.cursor.execute(
-            """
+            f"""
             SELECT m.student_id AS AdmNo, m.subject_id, m.mark, m.is_absent,
                    m.remarks, m.ct_remarks, m.p_remarks
             FROM class_allocation ca
             JOIN exam_marks m
               ON m.student_id = ca.student_id AND m.exam_id = %s AND m.school_id = ca.school_id
             WHERE ca.class_id = %s AND ca.academic_year_id = %s
-              AND ca.is_current = TRUE AND ca.school_id = %s
+              {current_allocation_clause} AND ca.school_id = %s
             """,
             (exam_id, class_id, academic_year_id, self.school_id),
         )
@@ -2576,30 +2591,41 @@ class ExamManagementService:
             }
         return marks_map
 
-    def get_class_tabulation(self, exam_id: int, class_id: int) -> Dict:
+    def get_class_tabulation(
+        self,
+        exam_id: int,
+        class_id: int,
+        *,
+        include_historical: bool = False,
+    ) -> Dict:
+        current_allocation_clause = (
+            "" if include_historical else " AND ca.is_current = TRUE"
+        )
         class_info = self._get_exam_class_details(exam_id, class_id)
-        subjects = self.get_exam_subjects_for_class(exam_id, class_id)
+        subjects = self.get_exam_subjects_for_class(
+            exam_id, class_id, include_historical=include_historical
+        )
         self.cursor.execute(
-            """
+            f"""
             SELECT s.AdmNo, s.FName, s.SName as LName, ca.id as allocation_id
             FROM studentinfo s
             JOIN class_allocation ca
               ON s.AdmNo = ca.student_id AND s.school_id = ca.school_id
             WHERE ca.class_id = %s AND ca.academic_year_id = %s
-              AND ca.is_current = TRUE AND ca.school_id = %s
+              {current_allocation_clause} AND ca.school_id = %s
             ORDER BY s.FName, s.SName, s.AdmNo
             """,
             (class_id, class_info['exam_academic_year_id'], self.school_id),
         )
         students = self.cursor.fetchall()
         self.cursor.execute(
-            """
+            f"""
             SELECT ss.class_allocation_id, ss.subject_id
             FROM student_subjects ss
             JOIN class_allocation ca
               ON ca.id = ss.class_allocation_id AND ca.school_id = ss.school_id
             WHERE ca.class_id = %s AND ca.academic_year_id = %s
-              AND ca.is_current = TRUE AND ca.school_id = %s
+              {current_allocation_clause} AND ca.school_id = %s
               AND ss.is_active = TRUE
             """,
             (class_id, class_info['exam_academic_year_id'], self.school_id),
@@ -2623,7 +2649,11 @@ class ExamManagementService:
                     marks_map.setdefault(str(mark['AdmNo']), {})[subject['id']] = mark
         else:
             marks_map = self._get_class_marks_bulk(
-                exam_id, class_id, class_info['exam_academic_year_id'], scale_id
+                exam_id,
+                class_id,
+                class_info['exam_academic_year_id'],
+                scale_id,
+                include_historical=include_historical,
             )
 
         component_results = self._get_component_results_for_class(
@@ -2878,8 +2908,7 @@ class ExamManagementService:
                    e.term, ay.year as academic_year, c.classID
             FROM studentinfo s
             JOIN class_allocation ca
-              ON s.AdmNo = ca.student_id AND ca.is_current = TRUE
-             AND s.school_id = ca.school_id
+              ON s.AdmNo = ca.student_id AND s.school_id = ca.school_id
             JOIN classes c
               ON ca.class_id = c.classID AND ca.school_id = c.school_id
             JOIN exam_series e
@@ -2898,7 +2927,11 @@ class ExamManagementService:
         if not info:
             raise ExamManagementError("Student is not assigned to a class participating in this exam.")
         results = self.get_student_results(student_id, exam_id)
-        tab = self.get_class_tabulation(exam_id, info['classID'])
+        tab = self.get_class_tabulation(
+            exam_id,
+            info['classID'],
+            include_historical=True,
+        )
         rank = next(
             (r['rank'] for r in tab['tabulation'] if str(r['admno']) == str(student_id)),
             "N/A",
@@ -2923,8 +2956,7 @@ class ExamManagementService:
              AND e.academic_year_id = ca.academic_year_id
             JOIN exam_classes ec ON ec.exam_id = e.id AND ec.class_id = ca.class_id
              AND ec.school_id = ca.school_id
-            WHERE ca.student_id = %s AND ca.is_current = TRUE
-              AND ca.school_id = %s
+            WHERE ca.student_id = %s AND ca.school_id = %s
             LIMIT 1
             """,
             (exam_id, student_id, self.school_id),

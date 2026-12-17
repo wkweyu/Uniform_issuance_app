@@ -243,6 +243,77 @@ class AttendanceService:
         )
         return cursor.fetchall()
 
+    def get_student_attendance(self, student_id, start_date=None, end_date=None, limit=30):
+        """Return saved attendance totals and recent entries for one student.
+
+        Counts are based only on rows recorded by the Attendance module. Dates
+        without a saved attendance row are deliberately not inferred as present.
+        """
+        limit = max(1, min(int(limit), 100))
+        params = [self.school_id, student_id]
+        date_filters = ''
+        if start_date:
+            date_filters += ' AND a.attendance_date >= %s'
+            params.append(start_date)
+        if end_date:
+            date_filters += ' AND a.attendance_date <= %s'
+            params.append(end_date)
+
+        cursor = self.connection.cursor()
+        cursor.execute(
+            f"""
+            SELECT COALESCE(a.status, 'not_recorded') AS status, COUNT(*) AS total_records
+            FROM student_attendance a
+            JOIN studentinfo s
+              ON a.student_id = s.AdmNo
+             AND a.school_id = s.school_id
+            JOIN classes c
+              ON a.class_id = c.classID
+             AND a.school_id = c.school_id
+            WHERE a.school_id = %s
+              AND a.student_id = %s
+              {date_filters}
+            GROUP BY a.status
+            ORDER BY a.status
+            """,
+            params,
+        )
+        counts = {status: 0 for status in ALLOWED_ATTENDANCE_STATUSES}
+        for row in cursor.fetchall():
+            status = (row.get('status') or 'not_recorded').strip().lower()
+            counts[status] = counts.get(status, 0) + int(row.get('total_records') or 0)
+
+        cursor.execute(
+            f"""
+            SELECT
+                a.id,
+                a.attendance_date,
+                c.display_name AS class_name,
+                a.status,
+                COALESCE(a.remarks, '') AS remarks
+            FROM student_attendance a
+            JOIN studentinfo s
+              ON a.student_id = s.AdmNo
+             AND a.school_id = s.school_id
+            JOIN classes c
+              ON a.class_id = c.classID
+             AND a.school_id = c.school_id
+            WHERE a.school_id = %s
+              AND a.student_id = %s
+              {date_filters}
+            ORDER BY a.attendance_date DESC, a.id DESC
+            LIMIT %s
+            """,
+            [*params, limit],
+        )
+        records = cursor.fetchall()
+
+        return {
+            'counts': counts,
+            'total_records': sum(counts.values()),
+            'records': records,
+        }
+
 
 def default_attendance_date():
     return date.today().isoformat()
