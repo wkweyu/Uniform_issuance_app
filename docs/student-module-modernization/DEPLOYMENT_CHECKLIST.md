@@ -42,7 +42,7 @@ This work includes functional changes and local additive migrations, so it is no
 
 ## Stabilization review status - 2026-12-20
 
-Current recommendation: **NO-GO**. PR #62 is open at `c9b11c7`. Its Smoke Tests check failed and the detailed log artifact is unavailable; the failure remains undiagnosed. The Render shell reported by the operator is at `09b7891` and lacks migrations 081/082; a guarded `python migrate_db.py` attempt stopped before connecting, so no migration ran. Do not bypass the guard or run from that checkout. No verified backup/restore, representative staging migration, current DB reachability evidence, or live uniform/account reconciliation has been supplied. Complete the remaining pre-production items before approving any merge, migration, or deploy.
+Historical release note: at the 2026-12-20 stabilization check PR #62 was still open at `c9b11c7`; GitHub later reported it merged at `7c749f0048e14f88e8a1c40299508826cadb7a3a`. The earlier Render shell report was `09b7891`, which lacked migrations 081/082; a guarded `python migrate_db.py` attempt stopped before connecting, so no migration ran in that attempt. Current Render revision, production migration state, backup/restore, representative staging migration, stable DB reachability, and live uniform/account reconciliation are still unverified here.
 
 ## Alternative release validation - 2026-12-20
 
@@ -55,4 +55,4 @@ Current recommendation: **NO-GO**. PR #62 is open at `c9b11c7`. Its Smoke Tests 
 - [ ] Complete authenticated Student, admission/import, movement/promotion, attendance, finance, uniform, tenant/role, browser and print acceptance; reconcile uniform receipt, stock, fee ledger and account postings.
 - [ ] Inspect GitHub `main` branch protection and Render auto-deploy/required-check settings. PR metadata says mergeable and combined status is empty, but actual rules are not exposed by available connectors.
 
-CI disposition: GitHub Actions execution unavailable due to a confirmed billing restriction. Equivalent controlled local smoke validation used as an alternative release assurance mechanism. The attempted local full smoke execution is **not run**, not passed. Recommendation: **NO-GO** until the above evidence is complete. No production migration, merge, or deploy was performed or authorized by this validation.
+CI disposition: GitHub Actions execution unavailable due to a confirmed billing restriction. A controlled local smoke run was proposed as an alternative release assurance mechanism but **was not executed**; do not report it as passed. The 715-test regression suite is separate evidence and does not cover the full smoke workflow. Production migration and deployment were not performed by this validation. GitHub later reported the PR merge; no current Render deploy revision is confirmed. Production readiness remains **NO-GO** until migration, backup, connectivity, and critical live acceptance evidence is complete.

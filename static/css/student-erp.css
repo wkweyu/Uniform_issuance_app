@@ -231,6 +231,9 @@
 
 /* Compact student profile workspace; all selectors remain inside the Student blueprint. */
 .student-module .student-profile-grid {
+    display: grid;
+    grid-template-columns: minmax(17rem, 0.9fr) minmax(0, 2.1fr);
+    align-items: start;
     gap: 1rem;
 }
 
@@ -240,7 +243,7 @@
 
 .student-module .student-profile-tabs {
     display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
     gap: 0.25rem;
     overflow: visible;
 }
@@ -325,6 +328,12 @@
     }
 }
 
+@media screen and (max-width: 1023px) {
+    .student-module .student-profile-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 @media screen and (max-width: 800px) {
     .student-module .student-page {
         width: min(100% - 1rem, 88rem);
@@ -403,15 +412,7 @@
         width: 100%;
         max-width: 100%;
         min-width: 0;
-        overflow-x: auto;
-        overscroll-behavior-inline: contain;
-        -webkit-overflow-scrolling: touch;
-    }
-
-    .student-module .parents-table-scroll:focus-visible,
-    .student-module .admission-table-scroll:focus-visible {
-        outline: 3px solid var(--student-color-primary);
-        outline-offset: 2px;
+        overflow: visible;
     }
 
     .student-module .student-table,

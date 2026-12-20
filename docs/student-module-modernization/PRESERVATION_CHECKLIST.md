@@ -147,3 +147,26 @@ Before inventory upload, template download, file validation, row preview, row co
 - Reviewer: TBD
 - Evidence links/screenshots: TBD
 - Result: PENDING
+
+## Presentation-only follow-up — 2026-12-20
+
+### Admission Book and Parents Register responsive layout
+
+- [x] All original table columns, labels, values, linked student actions, and print-only rules remain in the templates.
+- [x] Each body row retains its `data-label` for the shared mobile card layout.
+- [x] Removed mobile fixed table widths and overrides that forced horizontal scrolling; desktop and print remain tabular.
+- [x] Parents/guardian name, email, and linked children use full-width rows on mobile for readability.
+- [x] No route, query, filter, pagination, permission, submitted field, or business logic changed.
+- [x] Focused Student and blueprint route regression: **344 passed** on 2026-12-20.
+- [ ] Verify rendered layout at 390×844 and 768×1024; confirm no page or nested horizontal overflow.
+- [ ] Recheck A4 browser print output after mobile CSS changes.
+
+### Student Profile compact workspace
+
+- [x] Existing identity values, guardian/sibling data, transport context, academic history, finance, uniform, subjects, exams, attendance, status action, and print/edit links remain.
+- [x] Compact profile identity and permission-aware auto-fit tabs use the shared Student visual foundation.
+- [x] Existing permission-gated Uniforms tab and selected-student issuance handoff remain unchanged.
+- [x] Regression source assertion and route/render suite pass.
+- [ ] Review the rendered profile at all four target sizes and confirm the tab bar has no clipped or implicit overflow.
+- [ ] Capture sanitized current before/after profile screenshots; no Profile screenshots currently exist in the recorded comparison set.
+- [ ] Browser-check print and keyboard/assistive-technology behavior after the compact layout change.

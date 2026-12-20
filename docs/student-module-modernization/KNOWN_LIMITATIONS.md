@@ -1,4 +1,4 @@
-# Known Limitations and Unverified Behavior
+﻿# Known Limitations and Unverified Behavior
 
 These are current repository findings or checks that require a safe browser/deployment environment. They are not assumptions about the live production database.
 
@@ -73,3 +73,10 @@ These are current repository findings or checks that require a safe browser/depl
 GitHub Actions execution is unavailable due to a confirmed billing restriction. Equivalent controlled local smoke validation was planned as an alternative release assurance mechanism, but could not be executed: Docker/MariaDB 10.11.18 is not installed, the responding local 3306 service is unidentified, and no guard-approved isolated database credentials/identity are available. Python 3.12.10 is installed. Full smoke workflow outcomes (migration init/status, app startup, health, authentication, functional checks) remain **not run**.
 
 No representative staging database, confirmed restorable production backup, Render shell access, current production connectivity probe, safe authenticated accounts, or finance reconciliation evidence was available. GitHub branch protection and Render deploy gating could not be read through available connectors. These are release blockers, not application defects inferred from the billing restriction.
+
+## Presentation audit gaps - 2026-12-20
+
+- The latest source checkout has the scoped Student CSS link and body class, but the current Render revision and deployed CSS response/cache behavior were not accessible. Do not infer that Render contains the merged templates from the GitHub merge alone.
+- Admission Book and Parents Register mobile rules previously overrode the shared stacked-record CSS and forced 1120px/1050px horizontal tables. The source override has now been removed and covered by route/render regressions; rendered device-size and print behavior after the change remain unverified.
+- Student Profile identity spacing and tab-grid sizing were tightened in source. No current authenticated Profile screenshots or browser-computed styles were available, so the intended visible reduction in whitespace/scrolling is not yet proven.
+- No Playwright/Selenium package or usable browser command is installed in this environment. The current presentation follow-up passed 344 Student/route tests, which verify source/render output but do not establish visual layout, contrast, physical print quality or assistive-technology behavior.

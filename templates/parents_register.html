@@ -24,6 +24,7 @@
 
     .parents-table-scroll {
         min-width: 0;
+        overflow: visible;
     }
 
     .parents-table th {
@@ -253,42 +254,21 @@
 
     @media screen and (max-width: 800px) {
         .parents-table-scroll {
-            overflow-x: auto;
-            -webkit-overflow-scrolling: touch;
+            width: 100%;
+            max-width: 100%;
+            overflow: visible;
         }
 
         .parents-table {
-            min-width: 1050px;
-            display: table !important;
+            width: 100%;
+            min-width: 0;
             table-layout: fixed;
         }
 
-        .student-module .parents-table thead {
-            display: table-header-group !important;
-        }
-
-        .student-module .parents-table tbody {
-            display: table-row-group !important;
-        }
-
-        .student-module .parents-table tr {
-            display: table-row !important;
-            width: auto !important;
-            border: 0 !important;
-            padding: 0 !important;
-            box-shadow: none !important;
-        }
-
-        .student-module .parents-table th,
-        .student-module .parents-table td {
-            display: table-cell !important;
-            width: auto !important;
-            border-radius: 0 !important;
-            text-align: left !important;
-        }
-
-        .student-module .parents-table td::before {
-            content: none !important;
+        .student-module .parents-table tbody tr.student-row td[data-label="Parent / Guardian"],
+        .student-module .parents-table tbody tr.student-row td[data-label="Email"],
+        .student-module .parents-table tbody tr.student-row td[data-label="Enrolled Children"] {
+            grid-column: 1 / -1;
         }
     }
 
@@ -395,7 +375,7 @@
 
     <!-- Table Container -->
     <div class="parents-table-container student-card">
-        <div class="parents-table-scroll" role="region" aria-label="Parents and guardians register table" tabindex="0">
+        <div class="parents-table-scroll">
             <table class="parents-table student-table w-full text-left border-collapse">
                 <caption class="sr-only">Parents and guardians register</caption>
                 <thead>
@@ -412,7 +392,7 @@
                 </thead>
                 <tbody>
                     {% for p in parents %}
-                    <tr>
+                    <tr class="student-row">
                         <td data-label="#" class="text-center font-medium text-gray-400 text-xs">{{ ((page - 1) * page_size) + loop.index }}</td>
                         <td data-label="Parent / Guardian" class="font-bold text-gray-900">
                             {% if p.pName is none or p.pName in ('', '-') %}Not recorded{% else %}{{ p.pName }}{% endif %}

@@ -840,3 +840,11 @@ For each PR record: date, PR/commit, files changed, page(s), authorization bound
 - PR #62 documentation commit `66dd9012a54af1d699f58f2ffe3bc393999fe6de` was pushed to `fix/student-profile-tabs`. GitHub reports the PR head at that revision and lists migrations 081 and 082 in the PR.
 - A guarded read-only production status preflight stopped locally because the requested production host/port/database did not match the current execution environment and database user/password credentials were unavailable. No database connection or `migrate_db.py --status` process was started. No secrets were printed or changed.
 - Production migration status, journal/checksums, current schema, backup/restore and Render connectivity remain unverified. No production migration, PR merge or Render deploy occurred.
+
+## Presentation-only audit follow-up - 2026-12-20
+
+- GitHub reports PR #62 merged at 7c749f0048e14f88e8a1c40299508826cadb7a3a; this local checkout remains on fix/student-profile-tabs at b463e92, while its local main is behind its remote-tracking ref. Current Render revision was not accessible.
+- Confirmed base.html links the Student-scoped design CSS for Student blueprint requests and applies its root class. This verifies source wiring only; deployed asset and computed styles are not verified.
+- Removed the Admission Book and Parents Register narrow-screen rules that forced 1120px/1050px tables and disabled the shared labeled-card layout. Preserved columns/data labels and print-specific tabular CSS.
+- Tightened the Student Profile identity header, applied shared status action styles, and made its tab columns auto-fit permission-dependent tab count. No routes, fields, permissions, or business logic changed.
+- Focused Student plus blueprint route/render suite: 344 passed in 140.72 seconds. Browser/screenshot/print verification could not run because no browser automation is installed or available. The audit is therefore still PARTIAL/NOT VERIFIED for visual acceptance.
