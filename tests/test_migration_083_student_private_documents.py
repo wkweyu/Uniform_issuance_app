@@ -28,3 +28,26 @@ def test_student_private_documents_migration_is_additive_and_tenant_scoped():
     assert 'TRUNCATE' not in sql
     assert 'DELETE FROM' not in sql
     assert 'ALTER TABLE' not in sql
+
+
+def test_document_categories_match_backend_allowlist():
+    import re
+
+    from blueprints.students.documents import DOCUMENT_CATEGORIES
+
+    sql = (ROOT / 'migrations' / '083_student_private_documents.sql').read_text(encoding='utf-8')
+    seeded = set(re.findall(r"SELECT\s+'([A-Z_]+)'\s+AS\s+category_code|UNION\s+ALL\s+SELECT\s+'([A-Z_]+)'", sql, re.I))
+    seeded_codes = {next(value for value in pair if value) for pair in seeded}
+    assert seeded_codes == DOCUMENT_CATEGORIES
+
+
+def test_migration_083_checksum_matches_runner_algorithm():
+    import hashlib
+
+    import migrate_db
+
+    path = ROOT / 'migrations' / '083_student_private_documents.sql'
+    content = path.read_text(encoding='utf-8')
+    assert migrate_db._calculate_checksum(content) == hashlib.sha256(content.encode('utf-8')).hexdigest()
+    assert migrate_db._get_migration_files().index('migrations/083_student_private_documents.sql') > \
+        migrate_db._get_migration_files().index('migrations/082_student_class_movement_history.sql')

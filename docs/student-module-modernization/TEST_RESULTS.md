@@ -1473,3 +1473,16 @@ The complete scoped command is running against the current implementation. Initi
 Final scoped regression result: `python -m pytest tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` — **357 passed in 130.14 seconds**. `python -m py_compile core/private_file_storage.py blueprints/students/documents.py blueprints/students/routes.py blueprints/auth/routes.py` also completed successfully. The earlier 11-test unit result is superseded by this final run.
 
 After adding the staging marker regression cases, the final full scoped command completed with **359 passed in 127.85 seconds**. This is the result for feature-branch commit `4f3211e`.
+
+
+## 2026-12-20 - SM2.1 acceptance-gap regression
+
+- Targeted result after corrections: `tests/test_student_documents.py tests/test_migration_083_student_private_documents.py` passed 27 tests in 0.73 seconds; `py_compile` passed for the modified Python modules.
+- The first full focused attempt passed 372 and failed one profile route fixture because its dummy document service omitted `current_photo`. The fixture was corrected, and that route test passed individually (1 passed in 9.53 seconds). A final full focused rerun is recorded below after completion.
+- Migration 083 source checks now cover file ordering after 082, runner checksum algorithm agreement, category-code parity, and additive/non-destructive SQL. Actual apply, status/journal checksum inspection, schema/index inspection and rollback were not run: no approved disposable MariaDB target/credentials are configured. `migrate_db.py --help` confirms the guarded runner has no rollback option; this additive migration contains no destructive statements.
+- Adapter tests use an in-memory fake S3 client and cover put/get/replace/delete plus AES256 and provider-managed request modes. No configured private nonproduction bucket, endpoint or storage credentials are present; selected-provider compatibility and server-side encryption cannot be confirmed.
+- Authorization tests verify each explicit action grant and school-scoped direct-object lookup. No authenticated browser session, cross-tenant live DB data or real storage operation was available.
+- Browser acceptance at desktop and mobile sizes was not run because no browser automation package or browser command is available in this workspace.
+- No production DB, bucket, credentials, data, migration, merge or deployment was used.
+
+- Final focused regression command `python -m pytest tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider`: **374 passed in 127.69 seconds**.

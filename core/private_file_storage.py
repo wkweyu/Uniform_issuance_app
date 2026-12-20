@@ -106,7 +106,8 @@ class S3PrivateStorage(PrivateFileStorage):
 
     def __init__(self, *, bucket: str, region: str, endpoint_url: str | None = None,
                  access_key_id: str | None = None, secret_access_key: str | None = None,
-                 session_token: str | None = None):
+                 session_token: str | None = None,
+                 server_side_encryption: str = 'AES256', kms_key_id: str | None = None):
         if not bucket or not region:
             raise PrivateStorageError('Student S3 storage bucket and region are required.')
         try:
@@ -114,6 +115,13 @@ class S3PrivateStorage(PrivateFileStorage):
         except ImportError as exc:
             raise PrivateStorageError('S3 storage requires the boto3 package.') from exc
         self.bucket = bucket
+        encryption = str(server_side_encryption or 'AES256').strip()
+        if encryption not in {'AES256', 'aws:kms', 'aws:kms:dsse', 'provider-managed'}:
+            raise PrivateStorageError('Unsupported student storage encryption mode.')
+        if encryption == 'aws:kms' and not kms_key_id:
+            raise PrivateStorageError('A KMS key ID is required for KMS-encrypted student storage.')
+        self.server_side_encryption = encryption
+        self.kms_key_id = kms_key_id
         self.client = boto3.client(
             's3', region_name=region, endpoint_url=endpoint_url or None,
             aws_access_key_id=access_key_id or None,
@@ -124,10 +132,12 @@ class S3PrivateStorage(PrivateFileStorage):
     def put(self, object_key: str, content: bytes, content_type: str) -> None:
         key = _validate_key(object_key)
         try:
-            self.client.put_object(
-                Bucket=self.bucket, Key=key, Body=content, ContentType=content_type,
-                ServerSideEncryption='AES256',
-            )
+            params = {'Bucket': self.bucket, 'Key': key, 'Body': content, 'ContentType': content_type}
+            if self.server_side_encryption != 'provider-managed':
+                params['ServerSideEncryption'] = self.server_side_encryption
+            if self.server_side_encryption == 'aws:kms':
+                params['SSEKMSKeyId'] = self.kms_key_id
+            self.client.put_object(**params)
         except Exception as exc:
             raise PrivateStorageError('Private file storage write failed.') from exc
 
@@ -191,5 +201,7 @@ def create_private_storage(*, testing: bool = False, config: dict | None = None)
             access_key_id=setting('STUDENT_STORAGE_ACCESS_KEY_ID'),
             secret_access_key=setting('STUDENT_STORAGE_SECRET_ACCESS_KEY'),
             session_token=setting('STUDENT_STORAGE_SESSION_TOKEN'),
+            server_side_encryption=setting('STUDENT_STORAGE_SSE', 'AES256'),
+            kms_key_id=setting('STUDENT_STORAGE_KMS_KEY_ID'),
         )
     raise PrivateStorageError('Unsupported student file storage backend.')

@@ -6712,6 +6712,15 @@ def test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_
     monkeypatch.setattr(students_routes, "ExamManagementService", ProfileExamService)
     monkeypatch.setattr(students_routes, "ExamAccessService", ProfileExamAccessService)
     monkeypatch.setattr(students_routes, "AttendanceService", ProfileAttendanceService)
+    monkeypatch.setattr(students_routes, "_student_document_service", lambda *_: type(
+        "NoDocumentGrants", (), {
+            "school_id": school.id,
+            "permissions_for_user": lambda self, _user_id: set(),
+            "current_photo": lambda self, _admno: None,
+            "list_documents": lambda self, _admno: [],
+            "get_categories": lambda self: [],
+        }
+    )())
 
     def capture_rendered_profile(template, **context):
         captured.update({"template": template, "context": context})

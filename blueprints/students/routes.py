@@ -19,9 +19,11 @@ from datetime import date, datetime
 import csv
 import io
 from blueprints.students.documents import (
-    DOCUMENT_PERMISSIONS, PHOTO_CATEGORY, StudentDocumentError, StudentDocumentService,
+    DOCUMENT_PERMISSIONS, PHOTO_CATEGORY, StudentDocumentConsistencyError,
+    StudentDocumentError, StudentDocumentService,
 )
 from core.private_file_storage import PrivateStorageError
+from pymysql.err import DatabaseError, ProgrammingError
 
 students_bp = Blueprint('students', __name__)
 
@@ -70,8 +72,9 @@ def _private_response(payload, content_type, *, download_name=None, inline=False
     response.headers['Cache-Control'] = 'private, no-store, max-age=0'
     response.headers['Pragma'] = 'no-cache'
     response.headers['X-Content-Type-Options'] = 'nosniff'
-    if inline and content_type == 'application/pdf':
-        response.headers['Content-Security-Policy'] = "sandbox; default-src 'none';"
+    response.headers['X-Download-Options'] = 'noopen'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    response.headers['Content-Security-Policy'] = "sandbox; default-src 'none';"
     return response
 
 
@@ -759,7 +762,12 @@ def view_student_document(admno, document_id):
         if content_type not in {'application/pdf', 'image/jpeg'}:
             abort(415)
         payload = service.get_document_bytes(admno=admno, document_id=document_id)
-        return _private_response(payload, content_type, download_name=metadata['original_filename'], inline=True)
+        # Only normalized JPEG photographs are rendered inline. PDFs and all other
+        # documents are forced to download with nosniff and sandbox response policy.
+        return _private_response(
+            payload, content_type, download_name=metadata['original_filename'],
+            inline=content_type == 'image/jpeg',
+        )
     except StudentDocumentError:
         abort(404)
     except PrivateStorageError:
@@ -790,6 +798,9 @@ def upload_student_document(admno):
         )
         flash('Student document uploaded.', 'success')
     except StudentDocumentError as exc:
+        flash(str(exc), 'error')
+    except StudentDocumentConsistencyError as exc:
+        current_app.logger.error('Student document upload left a storage consistency issue.')
         flash(str(exc), 'error')
     except PrivateStorageError:
         flash('Secure student file storage is unavailable. No document was saved.', 'error')
@@ -825,6 +836,9 @@ def replace_student_document(admno, document_id):
         )
         flash('Student document replaced. The previous version remains in the record history.', 'success')
     except StudentDocumentError as exc:
+        flash(str(exc), 'error')
+    except StudentDocumentConsistencyError as exc:
+        current_app.logger.error('Student document replacement left a storage consistency issue.')
         flash(str(exc), 'error')
     except PrivateStorageError:
         flash('Secure student file storage is unavailable. The existing document was preserved.', 'error')
@@ -1010,6 +1024,7 @@ def student_profile(admno):
     student_documents = []
     document_categories = []
     has_student_photo = False
+    document_workspace_error = None
     try:
         document_service = _student_document_service(connection, service.school_id)
         document_permissions = (
@@ -1026,8 +1041,17 @@ def student_profile(admno):
                 student_documents = document_service.list_documents(admno)
                 document_categories = [category for category in document_service.get_categories()
                                        if category['category_code'] != PHOTO_CATEGORY]
-    except Exception:
-        current_app.logger.exception('Could not load student document workspace for admission number %s', admno)
+    except PrivateStorageError:
+        document_workspace_error = 'Secure student document storage is currently unavailable. Other profile information remains available.'
+        current_app.logger.warning('Student document storage is unavailable for the active school.')
+    except DatabaseError as exc:
+        document_workspace_error = (
+            'Student document setup is incomplete. Contact an administrator to apply the required database migration.'
+            if isinstance(exc, ProgrammingError) and exc.args and exc.args[0] == 1146
+            else 'Student document records are temporarily unavailable. Contact an administrator.'
+        )
+        current_app.logger.error('Student document database operation failed (error code %s).',
+                                 exc.args[0] if exc.args else 'unknown')
     if can_view_fees:
         profile_tabs.add('fees')
     if can_view_uniforms:
@@ -1057,6 +1081,7 @@ def student_profile(admno):
                           student_documents=student_documents,
                           document_categories=document_categories,
                           has_student_photo=has_student_photo,
+                          document_workspace_error=document_workspace_error,
                           format_profile_date=format_admission_register_date,
                           display_student_status=display_student_status,
                           now=datetime.now())

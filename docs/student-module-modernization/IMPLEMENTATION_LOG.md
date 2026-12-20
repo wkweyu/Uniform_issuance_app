@@ -896,3 +896,13 @@ For each PR record: date, PR/commit, files changed, page(s), authorization bound
 Final scoped regression rerun: **357 passed in 130.14 seconds** across new document/storage/migration tests and existing Student plus blueprint route suites. Source compilation also passed. Migration execution, actual authenticated browser behavior, S3 operation, production backup/restore and production schema status remain unverified; no production action was taken.
 
 Final validation update: feature-branch commit `4f3211e` passed the full scoped Student, route, document and migration-source suite (**359 passed in 127.85 seconds**). The S3 adapter still requires deployment configuration and production-operation validation; no MariaDB migration or browser acceptance was performed.
+
+
+## 2026-12-20 - SM2.1 acceptance gap corrections
+
+- PDF uploads now require a complete conventional header/xref/EOF envelope and reject active-action tokens and compressed object/xref streams. PDF responses are attachment-only with nosniff, sandbox CSP, no-store, no-referrer and X-Download-Options; normalized JPEGs remain the only inline document content.
+- S3 encryption is configurable for AES256, AWS KMS (with required key ID), DSSE-KMS, or provider-managed bucket defaults. No object ACL is set. Provider-managed mode requires the bucket's private access and default encryption policy to be verified by the operator.
+- Failed pre-commit uploads clean their new object; cleanup failures now surface a consistency error instead of being suppressed. Once DB commit begins, the new object is retained on uncertain commit results so the database cannot point to an object deleted by cleanup. The user is asked to refresh/check before retrying.
+- Student Profile document workspace now distinguishes missing-table migration errors from storage and other database failures with safe actionable messages. Unexpected errors are no longer blanket-caught as if access were missing.
+- Added tests for migration ordering/checksum/category allowlist, all six document action grants, tenant/object scoping, PDF rejection and safe headers, S3 encryption-mode parameterization, cleanup failure and uncertain DB commit.
+- Live disposable MariaDB 10.11 execution/rollback, private bucket operations/provider confirmation and authenticated desktop/mobile browser acceptance remain blocked because this workspace has no explicitly identified disposable DB credentials, no S3 test configuration, and no usable browser automation. No production resource was contacted or changed.

@@ -27,6 +27,30 @@ class StudentDocumentError(ValueError):
     pass
 
 
+class StudentDocumentConsistencyError(PrivateStorageError):
+    """Storage/metadata work stopped in a state that needs operator attention."""
+
+
+_PDF_ACTIVE_TOKENS = re.compile(
+    rb"/(?:JavaScript|JS|OpenAction|AA|Launch|RichMedia|EmbeddedFiles?|Filespec|"
+    rb"SubmitForm|ImportData|XFA|GoToR|Sound|Movie|3D)\b",
+    re.IGNORECASE,
+)
+
+
+def _validate_pdf(payload: bytes) -> None:
+    # Require a complete, conventional PDF envelope; a MIME or magic-byte claim alone
+    # is insufficient. Object streams are rejected so active-action names cannot be
+    # hidden from the conservative lexical safety scan below.
+    if (not re.match(rb"\A.{0,1024}%PDF-[12]\.\d(?:\r\n|\r|\n)", payload, re.DOTALL)
+            or not re.search(rb"startxref\s+\d+\s+%%EOF\s*\Z", payload)
+            or re.search(rb"/ObjStm\b|/Type\s*/XRef\b", payload)
+            or _PDF_ACTIVE_TOKENS.search(payload)):
+        raise StudentDocumentError(
+            'The PDF is incomplete or contains unsupported active content. Save a standard, non-interactive PDF and try again.'
+        )
+
+
 def _safe_original_filename(filename: str) -> str:
     raw = str(filename or '').replace('\\', '/').rsplit('/', 1)[-1]
     safe = secure_filename(raw)[:180]
@@ -44,7 +68,9 @@ def normalize_upload(filename: str, payload: bytes, *, is_photo: bool = False, c
     """Validate file contents and return metadata-safe bytes, MIME and name.
 
     Images are decoded and re-encoded, removing EXIF/GPS and other metadata.
-    PDF files are signature checked and are only served through protected routes.
+    PDFs must have a complete conventional structure and cannot contain active
+    actions. Compressed object/xref streams are rejected because this service does
+    not have a full PDF parser. PDFs are delivered only as attachments.
     """
     original = _safe_original_filename(filename)
     raw = bytes(payload or b'')
@@ -56,6 +82,7 @@ def normalize_upload(filename: str, payload: bytes, *, is_photo: bool = False, c
     if raw.startswith(b'%PDF-'):
         if is_photo:
             raise StudentDocumentError('A passport photograph must be a supported image.')
+        _validate_pdf(raw)
         return original, raw, 'application/pdf'
 
     try:
@@ -189,6 +216,7 @@ class StudentDocumentService:
         object_key = f'schools/{self.school_id}/students/{uuid.uuid4()}/{category_code.lower()}'
         digest = hashlib.sha256(content).hexdigest()
         uploaded_object = False
+        commit_started = False
         try:
             self.storage.put(object_key, content, content_type)
             uploaded_object = True
@@ -252,15 +280,22 @@ class StudentDocumentService:
                                    actor_user_id=actor_user_id,
                                    previous_value=str(old['id']) if old else None,
                                    new_value=f'{version_no}:{digest}', ip_address=ip_address)
+                commit_started = True
                 self.connection.commit()
                 return document_id
-        except Exception:
+        except Exception as exc:
             self.connection.rollback()
-            if uploaded_object:
+            if uploaded_object and not commit_started:
                 try:
                     self.storage.delete(object_key)
-                except PrivateStorageError:
-                    pass
+                except PrivateStorageError as cleanup_exc:
+                    raise StudentDocumentConsistencyError(
+                        'The document was not recorded, and temporary-file cleanup failed. Contact an administrator.'
+                    ) from cleanup_exc
+            if commit_started:
+                raise StudentDocumentConsistencyError(
+                    'The document save outcome could not be confirmed. Refresh the profile before retrying and contact an administrator if it is not listed.'
+                ) from exc
             raise
 
     def verify(self, *, admno, document_id, verified, actor_user_id, reason=None, ip_address=None):

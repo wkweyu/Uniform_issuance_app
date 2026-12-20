@@ -622,6 +622,7 @@
                     {% endif %}
                 </div>
             </div>
+            {% if document_workspace_error %}<div class="student-card mb-4 border-l-4 border-amber-500 text-sm text-amber-900" role="status">{{ document_workspace_error }}</div>{% endif %}
             {% if document_permissions %}
             <div id="tab-documents" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-documents-btn" tabindex="0" {% if active_profile_tab != 'documents' %}hidden{% endif %}>
                 <div class="student-card space-y-5">
@@ -659,7 +660,7 @@
                                 {% for document in student_documents %}
                                 <tr class="border-b border-gray-100 align-top"><td class="py-2 pr-3"><strong>{{ document.category_name }}</strong><br>{{ document.title }}<br><span class="text-gray-500">{{ document.original_filename }}</span></td><td class="py-2 pr-3">{{ document.reference or '—' }}</td><td class="py-2 pr-3">{{ display_profile_date(document.uploaded_at) }}<br><span class="text-gray-500">User #{{ document.uploaded_by }}</span></td><td class="py-2 pr-3">v{{ document.version_no }}</td><td class="py-2 pr-3">{{ document.document_status|title }} / {{ document.verification_status|replace('_', ' ')|title }}</td>
                                     <td class="py-2"><div class="flex flex-wrap gap-2">
-                                        {% if 'view' in document_permissions %}<a class="text-blue-700 underline" target="_blank" rel="noopener" href="{{ url_for('students.view_student_document', admno=student.AdmNo, document_id=document.id) }}">View</a>{% endif %}
+                                        {% if 'view' in document_permissions %}<a class="text-blue-700 underline" href="{{ url_for('students.view_student_document', admno=student.AdmNo, document_id=document.id) }}">View / open safely</a>{% endif %}
                                         {% if 'download' in document_permissions %}<a class="text-blue-700 underline" href="{{ url_for('students.download_student_document', admno=student.AdmNo, document_id=document.id) }}">Download</a>{% endif %}
                                         {% if document.document_status == 'ACTIVE' %}
                                         {% if 'replace' in document_permissions %}<form method="post" enctype="multipart/form-data" action="{{ url_for('students.replace_student_document', admno=student.AdmNo, document_id=document.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="text-blue-700 underline cursor-pointer">Replace<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required class="hidden" onchange="this.form.requestSubmit()"></label></form>{% endif %}
