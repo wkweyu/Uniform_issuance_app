@@ -1448,3 +1448,5 @@ Result: **344 passed in 140.72 seconds** after removing mobile fixed-width table
 - No authenticated browser, screenshot, responsive viewport, print-to-PDF, production database, uniform write, or financial reconciliation test was performed in this slice.
 
 - Final combined focused rerun: **79 passed in 21.18 seconds** for `tests/test_students.py` plus the selected Student Profile, tab, uniform action, catalog error, and administrator shortcut route/render cases.
+
+- On the final rebased release branch, the focused Student/route regression command passed **79 tests in 23.98 seconds**.

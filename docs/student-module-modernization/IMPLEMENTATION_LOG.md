@@ -862,3 +862,5 @@ For each PR record: date, PR/commit, files changed, page(s), authorization bound
 
 - GitHub REST confirmed `main` at `57309129b78fb1507e86eceaa7b096ef33a334b8`, the merge of PR #65 containing the numeric timeline normalization. The current Render revision and served profile CSS could not be accessed, so deployment inclusion is unverified.
 - Screenshot evidence points to `/static/uploads/logos/school_1_logo.png` returning 404. The app writes school logos under `static/uploads/logos/school_<id>.<ext>` at runtime; this checkout contains `school_2_logo.jpg` but not the screenshot-referenced school 1 asset. The actual production database logo path and Render persistent-volume configuration were unavailable. The template fallback prevents broken-image chrome; permanent asset restoration/storage remains an operator/deployment dependency.
+
+- On the final rebased release branch, the focused Student/route regression command passed **79 tests in 23.98 seconds**.
