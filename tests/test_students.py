@@ -547,6 +547,28 @@ def test_student_data_quality_flags_missing_required_category():
     assert result['students'][0]['issues'] == ['Missing student category']
 
 
+def test_student_directory_visual_layout_uses_scoped_full_width_erp_rules():
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[1]
+    shared_css = (repo_root / 'static' / 'css' / 'student-erp.css').read_text(encoding='utf-8')
+    base_template = (repo_root / 'templates' / 'base.html').read_text(encoding='utf-8')
+    directory_template = (repo_root / 'templates' / 'student_list.html').read_text(encoding='utf-8')
+
+    assert 'student-module-main' in base_template
+    assert "v='student-directory-20261220-1'" in base_template
+    assert '.student-module-main {' in shared_css
+    assert 'width: 100%;' in shared_css
+    assert '.student-col-name { width: 21%; }' in shared_css
+    assert '.student-col-actions { width: 13%; }' in shared_css
+    assert 'padding-left: 2.35rem;' in shared_css
+    assert 'white-space: nowrap;' in shared_css
+    assert 'data-label="Admission Date"]' in shared_css
+    assert '.student-directory-filters {' in shared_css
+    assert 'student-directory-actions' in directory_template
+    assert directory_template.count('{{ directory_pagination() }}') == 2
+
+
 def test_student_data_quality_uses_safe_defaults_for_invalid_pagination_and_issue():
     connection = RecordingConnection(responses=[('one', {'total': 0}), ('all', [])])
     service = StudentService(connection, school_id=74)

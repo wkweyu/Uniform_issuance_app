@@ -170,3 +170,18 @@ Before inventory upload, template download, file validation, row preview, row co
 - [ ] Review the rendered profile at all four target sizes and confirm the tab bar has no clipped or implicit overflow.
 - [ ] Capture sanitized current before/after profile screenshots; no Profile screenshots currently exist in the recorded comparison set.
 - [ ] Browser-check print and keyboard/assistive-technology behavior after the compact layout change.
+
+
+## Student Directory visual correction ? 2026-12-20
+
+- [x] Existing Student Directory route and filter parameter names preserved.
+- [x] Admission, class, status, route, date, gender, category, and placement filters retained.
+- [x] Profile/edit links, selection checkbox and selected-page print action retained.
+- [x] Admission Book, Parents & Guardians, Bulk Import, Print Filtered List and admin-only Data Quality links retained in the accessible action disclosure.
+- [x] Server-side pagination and filter-preserving URLs retained; controls rendered above and below the table.
+- [x] Table columns receive content-specific widths; Profile action text has no-wrap styling.
+- [ ] Actual browser verification at 1366x768, 1920x1080, 768x1024, and 390x844.
+- [ ] Browser checks of filters, pagination, selection, profile/edit links, print, keyboard focus, and page-level overflow.
+- [ ] Before/after screenshots using matching synthetic data. Edge and Chrome headless startup failed due shared Windows browser-pipe access denial; error captures were discarded.
+
+Status: **Code preservation checks pass; visual acceptance remains open.**
