@@ -86,3 +86,5 @@ No representative staging database, confirmed restorable production backup, Rend
 
 - Student Profile source changes are covered by local Jinja/Flask render tests, but visual acceptance at desktop, tablet, mobile, and print sizes is pending. No usable browser automation is installed, and the live Render revision and served CSS could not be inspected.
 - Uniform billing error is traced to an existing term/year relationship validation path. The likely failure condition is a missing or mismatched `uniform_term_dates.academic_year_id` value where that column exists; this remains a code-path hypothesis until checked against safe representative school data. No production query or write was made and no fee/inventory/term logic was changed.
+
+- The production school logo file shown as missing in the screenshot is not present in this checkout. The code saves uploads to the local static directory; whether the production service mounts persistent storage was not accessible. The visual fallback is implemented, but restoration of the configured logo asset is still pending.
