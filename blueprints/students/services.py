@@ -93,6 +93,9 @@ def build_profile_activity_timeline(
 
     events = []
 
+    def clean_text(value):
+        return '' if value is None else str(value).strip()
+
     def parse_timestamp(value):
         if isinstance(value, datetime):
             parsed = value
@@ -128,12 +131,12 @@ def build_profile_activity_timeline(
         add_event(admission_date, 'Admissions', 'Student admitted')
 
     for record in (academic_history or ())[:limit]:
-        class_name = (record.get('class_name') or '').strip()
+        class_name = clean_text(record.get('class_name'))
         year = record.get('thisYear')
-        class_group = (record.get('class_group') or '').strip()
-        history_type = (record.get('history_type') or '').strip().lower()
-        from_class = (record.get('from_class_name') or '').strip()
-        to_class = (record.get('to_class_name') or '').strip()
+        class_group = clean_text(record.get('class_group'))
+        history_type = clean_text(record.get('history_type')).lower()
+        from_class = clean_text(record.get('from_class_name'))
+        to_class = clean_text(record.get('to_class_name'))
         details = ' · '.join(str(value) for value in (year, class_group, record.get('reason')) if value not in (None, ''))
         if history_type == 'movement':
             title = f'Class moved: {from_class} → {to_class}' if from_class and to_class else f'Class changed: {class_name}'
@@ -167,8 +170,8 @@ def build_profile_activity_timeline(
         )
 
     for subject in (subjects or ())[:limit]:
-        subject_name = (subject.get('subject_name') or '').strip()
-        subject_code = (subject.get('subject_code') or '').strip()
+        subject_name = clean_text(subject.get('subject_name'))
+        subject_code = clean_text(subject.get('subject_code'))
         add_event(
             subject.get('enrollment_date'), 'Academics',
             f'Subject enrolled: {subject_name}' if subject_name else 'Subject enrollment recorded',
@@ -178,7 +181,7 @@ def build_profile_activity_timeline(
     if include_attendance:
         for record in (attendance_records or ())[:limit]:
             status = str(record.get('status') or 'Not recorded').replace('_', ' ').title()
-            class_name = (record.get('class_name') or '').strip()
+            class_name = clean_text(record.get('class_name'))
             add_event(
                 record.get('attendance_date'), 'Attendance', f'Attendance marked: {status}', class_name,
             )
@@ -187,7 +190,7 @@ def build_profile_activity_timeline(
         for record in (status_history or ())[:limit]:
             previous_status = str(record.get('previous_status') or 'Unknown').title()
             new_status = str(record.get('new_status') or 'Unknown').title()
-            details = (record.get('reason') or '').strip()
+            details = clean_text(record.get('reason'))
             actor = record.get('changed_by')
             if actor not in (None, ''):
                 details = ' · '.join(value for value in (details, f'Officer #{actor}') if value)

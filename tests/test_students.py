@@ -362,6 +362,30 @@ def test_profile_activity_timeline_describes_same_year_class_movement():
     assert events[0]['details'] == '2026 · Grade 1-3 · Stream correction'
 
 
+def test_profile_activity_timeline_accepts_numeric_subject_code_and_legacy_text_fields():
+    events = build_profile_activity_timeline(
+        subjects=[{
+            'enrollment_date': '2026-02-01',
+            'subject_name': 'Mathematics',
+            'subject_code': 101,
+        }],
+        academic_history=[{
+            'AllcDate': '2026-01-15',
+            'class_name': 1,
+            'class_group': 3,
+            'history_type': 'placement',
+        }],
+        status_history=[{
+            'effective_at': '2026-02-02',
+            'reason': 7,
+        }],
+        include_status_history=True,
+    )
+
+    assert [event['details'] for event in events] == ['7', 'Code 101', '3']
+    assert events[1]['title'] == 'Subject enrolled: Mathematics'
+
+
 def test_record_student_class_movement_is_transaction_scoped_and_skips_noop():
     connection = RecordingConnection()
     cursor = connection.cursor_obj
