@@ -246,6 +246,9 @@ def manage_user_modules(user_id):
 
     if request.method == 'POST':
         selected_modules = request.form.getlist('modules')
+        selected_document_permissions = request.form.getlist('student_document_permissions')
+        allowed_document_permissions = {'view', 'upload', 'replace', 'verify', 'archive', 'download'}
+        selected_document_permissions = sorted(set(selected_document_permissions) & allowed_document_permissions)
         connection = get_db_connection()
         try:
             with connection.cursor() as cursor:
@@ -261,6 +264,42 @@ def manage_user_modules(user_id):
                         "VALUES (%s, %s, %s, %s)",
                         (user_id, school_id, code, session.get('userNo')),
                     )
+                # Sensitive student records are default-deny and separately granted per action.
+                cursor.execute(
+                    "SELECT permission_code FROM student_document_permissions "
+                    "WHERE user_id = %s AND school_id = %s FOR UPDATE",
+                    (user_id, school_id),
+                )
+                current_document_permissions = {row['permission_code'] for row in cursor.fetchall()}
+                next_document_permissions = (
+                    set(selected_document_permissions) if 'students' in selected_modules else set()
+                )
+                actor_id = session.get('userNo')
+                for permission_code in sorted(current_document_permissions - next_document_permissions):
+                    cursor.execute(
+                        "INSERT INTO student_document_permission_events "
+                        "(school_id, user_id, permission_code, event_type, changed_by) "
+                        "VALUES (%s, %s, %s, 'REVOKED', %s)",
+                        (school_id, user_id, permission_code, actor_id),
+                    )
+                for permission_code in sorted(next_document_permissions - current_document_permissions):
+                    cursor.execute(
+                        "INSERT INTO student_document_permission_events "
+                        "(school_id, user_id, permission_code, event_type, changed_by) "
+                        "VALUES (%s, %s, %s, 'GRANTED', %s)",
+                        (school_id, user_id, permission_code, actor_id),
+                    )
+                cursor.execute(
+                    "DELETE FROM student_document_permissions WHERE user_id = %s AND school_id = %s",
+                    (user_id, school_id),
+                )
+                if 'students' in selected_modules:
+                    for permission_code in sorted(next_document_permissions):
+                        cursor.execute(
+                            "INSERT INTO student_document_permissions "
+                            "(user_id, school_id, permission_code, granted_by) VALUES (%s, %s, %s, %s)",
+                            (user_id, school_id, permission_code, session.get('userNo')),
+                        )
             connection.commit()
             flash(f"Module access updated for {target_user.username}.", "success")
         except Exception as e:
@@ -272,6 +311,7 @@ def manage_user_modules(user_id):
 
     # GET: load current grants
     connection = get_db_connection()
+    document_permissions = set()
     try:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -279,6 +319,12 @@ def manage_user_modules(user_id):
                 (user_id, school_id),
             )
             granted = {r['module_code'] for r in cursor.fetchall()}
+            cursor.execute(
+                "SELECT permission_code FROM student_document_permissions "
+                "WHERE user_id = %s AND school_id = %s",
+                (user_id, school_id),
+            )
+            document_permissions = {r['permission_code'] for r in cursor.fetchall()}
     finally:
         connection.close()
 
@@ -292,4 +338,5 @@ def manage_user_modules(user_id):
         target_user=target_user,
         modules=modules,
         granted_count=len(granted),
+        student_document_permissions=document_permissions,
     )

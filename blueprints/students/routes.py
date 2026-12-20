@@ -1,4 +1,4 @@
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session, g, jsonify, current_app
+from flask import Blueprint, render_template, request, redirect, url_for, flash, session, g, jsonify, current_app, abort, send_file, make_response
 from core import tenancy
 from core.permissions import admin_required, login_required
 from core.tenancy import require_current_school_id
@@ -18,6 +18,10 @@ from blueprints.attendance.services import AttendanceService
 from datetime import date, datetime
 import csv
 import io
+from blueprints.students.documents import (
+    DOCUMENT_PERMISSIONS, PHOTO_CATEGORY, StudentDocumentError, StudentDocumentService,
+)
+from core.private_file_storage import PrivateStorageError
 
 students_bp = Blueprint('students', __name__)
 
@@ -38,6 +42,48 @@ def _student_profile_has_module_access(module_code, school_id=None):
 
     allowed_modules = tenancy.get_user_allowed_modules(user_id, active_school_id) or set()
     return module_code in allowed_modules
+
+
+def _student_document_service(connection, school_id=None):
+    active_school_id = school_id or require_current_school_id()
+    return StudentDocumentService(connection, active_school_id, config=current_app.config)
+
+
+def _require_student_document_permission(service, permission):
+    if permission not in DOCUMENT_PERMISSIONS:
+        abort(403)
+    if session.get('is_super_admin', False):
+        return
+    user_id = session.get('userNo')
+    if not user_id or not _student_profile_has_module_access('students', service.school_id):
+        abort(403)
+    if permission not in service.permissions_for_user(user_id):
+        abort(403)
+
+
+def _private_response(payload, content_type, *, download_name=None, inline=False):
+    response = make_response(send_file(
+        io.BytesIO(payload), mimetype=content_type,
+        as_attachment=not inline, download_name=download_name or 'student-record',
+        conditional=False,
+    ))
+    response.headers['Cache-Control'] = 'private, no-store, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    if inline and content_type == 'application/pdf':
+        response.headers['Content-Security-Policy'] = "sandbox; default-src 'none';"
+    return response
+
+
+def _read_student_upload(uploaded):
+    try:
+        max_bytes = max(1024, int(current_app.config.get('STUDENT_FILE_MAX_BYTES', 10 * 1024 * 1024)))
+    except (TypeError, ValueError):
+        max_bytes = 10 * 1024 * 1024
+    payload = uploaded.stream.read(max_bytes + 1)
+    if len(payload) > max_bytes:
+        raise StudentDocumentError('The selected file exceeds the configured size limit.')
+    return payload
 
 def _required_int(value, field_name):
     try:
@@ -650,6 +696,185 @@ def parents_list():
         now=datetime.now(),
     )
 
+@students_bp.route('/student/<admno>/documents/photo', methods=['GET'])
+@login_required
+def student_document_photo(admno):
+    connection = get_db_connection()
+    try:
+        service = _student_document_service(connection)
+        _require_student_document_permission(service, 'view')
+        payload = service.get_photo_bytes(admno=admno)
+        return _private_response(payload, 'image/jpeg', inline=True)
+    except StudentDocumentError:
+        abort(404)
+    except PrivateStorageError:
+        abort(503)
+    finally:
+        connection.close()
+
+
+@students_bp.route('/student/<admno>/documents/<int:document_id>/download', methods=['GET'])
+@login_required
+def download_student_document(admno, document_id):
+    connection = get_db_connection()
+    try:
+        service = _student_document_service(connection)
+        _require_student_document_permission(service, 'download')
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT original_filename, content_type FROM student_documents "
+                "WHERE id = %s AND school_id = %s AND admno = %s",
+                (document_id, service.school_id, str(admno)),
+            )
+            metadata = cursor.fetchone()
+        if not metadata:
+            abort(404)
+        payload = service.get_document_bytes(admno=admno, document_id=document_id)
+        return _private_response(payload, metadata['content_type'], download_name=metadata['original_filename'])
+    except StudentDocumentError:
+        abort(404)
+    except PrivateStorageError:
+        abort(503)
+    finally:
+        connection.close()
+
+
+@students_bp.route('/student/<admno>/documents/<int:document_id>/view', methods=['GET'])
+@login_required
+def view_student_document(admno, document_id):
+    connection = get_db_connection()
+    try:
+        service = _student_document_service(connection)
+        _require_student_document_permission(service, 'view')
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT original_filename, content_type FROM student_documents "
+                "WHERE id = %s AND school_id = %s AND admno = %s",
+                (document_id, service.school_id, str(admno)),
+            )
+            metadata = cursor.fetchone()
+        if not metadata:
+            abort(404)
+        content_type = metadata['content_type']
+        if content_type not in {'application/pdf', 'image/jpeg'}:
+            abort(415)
+        payload = service.get_document_bytes(admno=admno, document_id=document_id)
+        return _private_response(payload, content_type, download_name=metadata['original_filename'], inline=True)
+    except StudentDocumentError:
+        abort(404)
+    except PrivateStorageError:
+        abort(503)
+    finally:
+        connection.close()
+
+
+@students_bp.route('/student/<admno>/documents/upload', methods=['POST'])
+@login_required
+def upload_student_document(admno):
+    connection = get_db_connection()
+    try:
+        service = _student_document_service(connection)
+        uploaded = request.files.get('file')
+        if not uploaded:
+            raise StudentDocumentError('Choose a file to upload.')
+        category_code = request.form.get('category_code')
+        permission = 'upload'
+        if str(category_code or '').strip().upper() == PHOTO_CATEGORY and service.current_photo(admno):
+            permission = 'replace'
+        _require_student_document_permission(service, permission)
+        document_id = service.upload(
+            admno=admno, category_code=category_code,
+            title=request.form.get('title'), reference=request.form.get('reference'),
+            filename=uploaded.filename, payload=_read_student_upload(uploaded), actor_user_id=session.get('userNo'),
+            ip_address=request.remote_addr,
+        )
+        flash('Student document uploaded.', 'success')
+    except StudentDocumentError as exc:
+        flash(str(exc), 'error')
+    except PrivateStorageError:
+        flash('Secure student file storage is unavailable. No document was saved.', 'error')
+    finally:
+        connection.close()
+    return redirect(url_for('students.student_profile', admno=admno, profile_tab='documents'))
+
+
+@students_bp.route('/student/<admno>/documents/<int:document_id>/replace', methods=['POST'])
+@login_required
+def replace_student_document(admno, document_id):
+    connection = get_db_connection()
+    try:
+        service = _student_document_service(connection)
+        _require_student_document_permission(service, 'replace')
+        uploaded = request.files.get('file')
+        if not uploaded:
+            raise StudentDocumentError('Choose a replacement file.')
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT category_code, title FROM student_documents "
+                "WHERE id = %s AND school_id = %s AND admno = %s AND document_status = 'ACTIVE'",
+                (document_id, service.school_id, str(admno)),
+            )
+            old = cursor.fetchone()
+        if not old:
+            raise StudentDocumentError('Active student document not found.')
+        service.upload(
+            admno=admno, category_code=old['category_code'], title=old['title'],
+            reference=request.form.get('reference'), filename=uploaded.filename,
+            payload=_read_student_upload(uploaded), actor_user_id=session.get('userNo'),
+            ip_address=request.remote_addr, replace_document_id=document_id,
+        )
+        flash('Student document replaced. The previous version remains in the record history.', 'success')
+    except StudentDocumentError as exc:
+        flash(str(exc), 'error')
+    except PrivateStorageError:
+        flash('Secure student file storage is unavailable. The existing document was preserved.', 'error')
+    finally:
+        connection.close()
+    return redirect(url_for('students.student_profile', admno=admno, profile_tab='documents'))
+
+
+@students_bp.route('/student/<admno>/documents/<int:document_id>/verify', methods=['POST'])
+@login_required
+def verify_student_document(admno, document_id):
+    connection = get_db_connection()
+    try:
+        service = _student_document_service(connection)
+        _require_student_document_permission(service, 'verify')
+        decision = (request.form.get('decision') or '').strip().lower()
+        if decision not in {'verified', 'rejected'}:
+            raise StudentDocumentError('Select a valid review decision.')
+        service.verify(
+            admno=admno, document_id=document_id,
+            verified=decision == 'verified', actor_user_id=session.get('userNo'),
+            reason=request.form.get('reason'), ip_address=request.remote_addr,
+        )
+        flash('Document review recorded.', 'success')
+    except StudentDocumentError as exc:
+        flash(str(exc), 'error')
+    finally:
+        connection.close()
+    return redirect(url_for('students.student_profile', admno=admno, profile_tab='documents'))
+
+
+@students_bp.route('/student/<admno>/documents/<int:document_id>/archive', methods=['POST'])
+@login_required
+def archive_student_document(admno, document_id):
+    connection = get_db_connection()
+    try:
+        service = _student_document_service(connection)
+        _require_student_document_permission(service, 'archive')
+        service.archive(
+            admno=admno, document_id=document_id, actor_user_id=session.get('userNo'),
+            reason=request.form.get('reason'), ip_address=request.remote_addr,
+        )
+        flash('Document archived; its file remains preserved in secure storage.', 'success')
+    except StudentDocumentError as exc:
+        flash(str(exc), 'error')
+    finally:
+        connection.close()
+    return redirect(url_for('students.student_profile', admno=admno, profile_tab='documents'))
+
+
 @students_bp.route('/student/<admno>')
 @login_required
 def student_profile(admno):
@@ -781,6 +1006,28 @@ def student_profile(admno):
     )
 
     profile_tabs = {'overview', 'activity', 'academic', 'subjects', 'exams'}
+    document_permissions = set()
+    student_documents = []
+    document_categories = []
+    has_student_photo = False
+    try:
+        document_service = _student_document_service(connection, service.school_id)
+        document_permissions = (
+            document_service.permissions_for_user(session.get('userNo'))
+            if session.get('userNo') and _student_profile_has_module_access('students', service.school_id)
+            else set()
+        )
+        if session.get('is_super_admin', False):
+            document_permissions = set(DOCUMENT_PERMISSIONS)
+        if document_permissions & {'view', 'upload', 'replace', 'verify', 'archive', 'download'}:
+            has_student_photo = document_service.current_photo(admno) is not None
+            profile_tabs.add('documents')
+            if 'view' in document_permissions:
+                student_documents = document_service.list_documents(admno)
+                document_categories = [category for category in document_service.get_categories()
+                                       if category['category_code'] != PHOTO_CATEGORY]
+    except Exception:
+        current_app.logger.exception('Could not load student document workspace for admission number %s', admno)
     if can_view_fees:
         profile_tabs.add('fees')
     if can_view_uniforms:
@@ -806,6 +1053,10 @@ def student_profile(admno):
                           can_view_attendance=can_view_attendance,
                           can_manage_student_status=can_manage_student_status,
                           status_history=status_history,
+                          document_permissions=document_permissions,
+                          student_documents=student_documents,
+                          document_categories=document_categories,
+                          has_student_photo=has_student_photo,
                           format_profile_date=format_admission_register_date,
                           display_student_status=display_student_status,
                           now=datetime.now())

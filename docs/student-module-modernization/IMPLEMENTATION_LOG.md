@@ -875,3 +875,22 @@ For each PR record: date, PR/commit, files changed, page(s), authorization bound
 - Files changed: `templates/base.html`, `templates/student_list.html`, `static/css/student-erp.css`, `tests/test_students.py`, `tests/test_blueprint_route_integration.py`, and this modernization record plus the other four release evidence documents. No route, service, query, schema, permission, data, bulk selection, or print endpoint changes.
 - Regression tests are recorded in `TEST_RESULTS.md`. Browser launch was attempted with Edge and Chrome headless against an actual local Flask rendering harness with synthetic student rows. Both browsers failed before rendering due to Windows access denial claiming the shared `plugin_browser_pipe_Default_`; captured files were Flask error pages and were discarded. Therefore actual visual, keyboard-in-browser, and print acceptance at 1366x768, 1920x1080, 768x1024, and 390x844 remains **NOT VERIFIED**.
 - No production site or deployed revision was inspected. Do not declare visual completion or production completion pending authenticated live browser review.
+
+## 2026-12-20 - SM2 functional capability audit and proposal
+
+- Audited the requested 14 capabilities against Student and owner-module routes/services, Jinja templates, checked-in schema snapshots/migrations, permission and tenancy helpers, storage references, and existing Student Module records at repository revision `959c4a70536a95ae4eb03844c6e661112b5fa55e`.
+- Added `SM2_CAPABILITY_AUDIT_AND_PROPOSAL.md` with per-capability classification/evidence, related workflows to reuse, architecture safeguards, dependency-adjusted SM2.1-SM2.8 delivery, risks, acceptance criteria, and decisions for owner review.
+- Active/Blocked history (081) and same-year class movement history (082) are existing history capabilities, but neither provides transfer/withdrawal/completion. Existing admission/parents, attendance, transport, uniforms/fees, promotion, Data Quality, and profile integrations are reusable and must retain their current ownership.
+- No student photo/private-document backend, card issuance, gate-pass, formal lifecycle exit, clearance, leaving certificate, former-student/readmission, structured medical, or pickup workflow was found. Existing emergency alternate contact and data-quality checks are partial only.
+- No tests, database connections, uploads, write operations, application changes, schema changes, or production actions were performed. Current deployed schema/storage and live permissions remain unverified.
+- This is an audit and proposal only. No SM2 implementation milestone is marked complete or authorized.
+
+## 2026-12-20 — SM2.1 student identity and document foundation
+
+- Added migration 083 for school-scoped document categories, versioned metadata/checksums, audit events and explicit per-user action permissions. The migration is additive and preserves all previous versions and archived metadata.
+- Added private local development storage and a fail-closed S3-compatible production adapter. Photo and document bytes are served only through authenticated, school-scoped routes with private/no-store headers. Upload validates content/size; images are metadata-stripped and resized; PDFs are signature checked.
+- Added a Student Profile Documents tab for passport-photo capture/upload/replacement, supporting document upload, version/status display, review decisions, replacement and soft archive. Added explicit view/upload/replace/verify/archive/download grants on the existing user module access screen.
+- Added document service, storage-key, validation, tenant lookup, cleanup and additive migration tests. Results are recorded in `TEST_RESULTS.md` after the focused regression run completes.
+- Non-production MariaDB migration, live permission matrix, browser/print review and production S3 operation were not verified. No production database, credentials, data, or service was accessed or changed. Do not deploy until the approved private bucket and SDK are configured and SM2.1 acceptance is complete.
+
+Final scoped regression rerun: **357 passed in 130.14 seconds** across new document/storage/migration tests and existing Student plus blueprint route suites. Source compilation also passed. Migration execution, actual authenticated browser behavior, S3 operation, production backup/restore and production schema status remain unverified; no production action was taken.

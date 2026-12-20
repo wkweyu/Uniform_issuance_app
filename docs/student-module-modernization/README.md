@@ -1,5 +1,9 @@
 # Student Module ERP Functional Modernization
 
+## Functional Expansion SM2
+
+The evidence-backed repository capability audit and consolidated proposal for passport photos/documents, student cards, leave passes, lifecycle, clearance, certificates, alumni/readmission, welfare, pickup, completeness, reports, and profile integration is in [SM2_CAPABILITY_AUDIT_AND_PROPOSAL.md](SM2_CAPABILITY_AUDIT_AND_PROPOSAL.md). It is an audit/proposal only: no code, schema, database, or production changes were made. Review that proposal before authorizing an SM2 implementation milestone.
+
 ## Objective
 
 Mature the existing Student module as a cohesive ERP workspace by consolidating proven capabilities, improving cross-module access, and fixing verified operational gaps while preserving existing business behavior and data.
@@ -110,3 +114,9 @@ Two register templates had mobile overrides that forced 1120px/1050px tables and
 The focused Student and blueprint route/render suite passed **344 tests** on 2026-12-20. This does not substitute for browser review. No Playwright, Selenium or accessible browser command was available in the local environment; target-size screenshots, computed styles, mobile overflow, current print output, and deployed asset verification remain incomplete. See the presentation requirement audit, impact matrix and preservation checklist for exact status.
 
 The following remain genuine capability gaps or gated checks rather than completed presentation items: student document management, transfer/withdrawal/graduation/clearance workflows, multi-guardian relationship roles, production migration readiness and live uniform/account reconciliation. These require backend/schema/business rules or production evidence and were not changed by the presentation-only task.
+
+## SM2.1 private student files
+
+Student photographs and supporting documents are stored outside the public static tree. Local development uses `STUDENT_STORAGE_BACKEND=local` and `STUDENT_STORAGE_LOCAL_ROOT` (keep this on an access-controlled persistent volume). Hosted environments must use an S3-compatible private bucket with `STUDENT_STORAGE_BACKEND=s3`, `STUDENT_STORAGE_BUCKET`, `STUDENT_STORAGE_REGION`, and the provider's secret credentials. Set `STUDENT_STORAGE_ENDPOINT_URL` only for providers that require a custom S3 endpoint. Never make the bucket public or expose credentials in source control. Upload size defaults to 10 MiB and can be changed with `STUDENT_FILE_MAX_BYTES`.
+
+Run guarded migration 083 in an approved non-production environment before exercising the feature. Grant document permissions individually through Manage Users → Modules; all actions are denied unless granted, and the user must also hold the Students module. Production migration/deployment and browser acceptance remain separate approval gates.
