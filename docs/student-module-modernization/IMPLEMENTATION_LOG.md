@@ -815,3 +815,22 @@ For each PR record: date, PR/commit, files changed, page(s), authorization bound
 - Replaced the generic `SCHOOL MANAGEMENT SYSTEM` heading on the official Student Profile record sheet with the existing `school.school_name` branding context, retaining a fallback for unavailable branding. No new query or route was added.
 - Extended the profile route/render regression to check the dedicated print sheet, its print-only styling, actual school branding, and that financial print details are present for an authorized viewer but absent for a viewer without the Fees grant.
 - Verification: `python -m pytest tests/test_blueprint_route_integration.py::test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters -q -p no:cacheprovider` ? 1 passed. Browser/PDF pagination and print rendering remain unverified.
+
+
+## 2026-12-20 - Release stabilization review
+
+- Verified repository state: branch `fix/student-profile-tabs`, HEAD `c9b11c7f7608c28fd3c92d435ba0d40f815e9a99`, matching `origin/fix/student-profile-tabs`. PR #62 is open against `main` with commits `0175a80`, `9e20eca`, and `c9b11c7`; unrelated workspace modifications remain outside the PR and were preserved.
+- Re-ran the focused Student/Fees/Exams/routes/migrations/Inventory/Attendance suite: **715 passed** in 128.76 seconds. Exact command is at the top of `TEST_RESULTS.md`.
+- GitHub Actions `Smoke Tests` failed on 2026-12-17. The check record reports one annotation; job metadata contains no step records and log download returns 404. Failure cause is unresolved and no workaround, rerun, test weakening, or CI change was made.
+- Reviewed migrations 081 and 082: ordered after migration 080 and after each other, additive `CREATE TABLE IF NOT EXISTS` for two new InnoDB history tables, with no changes or backfills to existing student data. Existing local MariaDB 10.11.18 validation evidence is recorded in `TEST_RESULTS.md`; representative staging execution, production journal/checksum inspection, target schema verification, and production backup restoration remain unverified.
+- Operator-provided Render Shell output reports `main` at `09b7891`, without either migration file. The attempted runner exited at the hosted-environment guard before connecting; no production migration ran. The prior Render-to-EcoWebHosting timeout has no current connectivity probe or provider confirmation.
+- Release disposition: **NO-GO**. Do not merge, deploy, or execute production migrations until detailed CI diagnosis/disposition, staging validation, backup/restore evidence, DB reachability, and critical authenticated/accounting acceptance checks are complete and separately approved.
+
+## 2026-12-20 - Alternative release validation disposition
+
+- PR #62 checkout is `c9b11c7f7608c28fd3c92d435ba0d40f815e9a99`, matching `origin/fix/student-profile-tabs`. Python 3.12.10 is installed. The reviewed smoke workflow was inspected end-to-end.
+- CI disposition: GitHub Actions execution unavailable due to a confirmed billing restriction. Equivalent controlled local smoke validation used as an alternative release assurance mechanism.
+- The complete workflow could not be reproduced: Docker and a MariaDB server/service are absent. Although local TCP port 3306 responds, the server identity is unknown; app config is not loopback and has no credentials. No unapproved database was contacted. Therefore migration initialization/status, server startup, `/health`, and authentication/functional `smoke_tests.py` results are **not run**.
+- GitHub PR metadata still reports #62 open and mergeable; combined commit status has no statuses. Repository metadata access did not expose branch protection rules, and no Render settings connector is available. Required-check and deployment-gate settings remain unverified; confirm in GitHub branch rules and Render service settings before release.
+- Staging data, production backup/restore, current Render-to-EcoWebHosting connectivity, authenticated integration acceptance, and live uniform-account reconciliation cannot be verified from this workspace. No production database was contacted or modified.
+- Recommendation remains **NO-GO**. Local automated regression is recorded in `TEST_RESULTS.md`; it does not substitute for the blocked full smoke workflow or the remaining release evidence.

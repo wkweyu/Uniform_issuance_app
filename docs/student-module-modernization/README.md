@@ -77,7 +77,18 @@ Admission-number review confirmed that the current repository schema retains a g
 
 ### Branch and deployment state
 
-The current local branch is `fix/student-profile-tabs` at `9e20eca`, two commits ahead of `origin/fix/student-profile-tabs`. Admission Book paging, selected-learner promotion/repetition, stable inventory-ID issuance, Parents Register paging, and related documentation remain uncommitted; the worktree also contains other pre-existing dirty files that must be preserved and reviewed before any commit. No production database state has been checked. The current uniform screenshot shows the deployed name-based error, while the stable-ID correction remains local. Deployment is gated on the listed migration, accounting, browser, role, print and explicit release-authorization requirements.
+The current local branch is `fix/student-profile-tabs` at `c9b11c7` and matches `origin/fix/student-profile-tabs`. PR #62 is open against `main`; it includes the Student Module implementation and migrations 081 and 082. The workspace also contains unrelated pre-existing modified and untracked files; these are excluded from PR #62 and must remain preserved. Render's live shell was reported on `main` at `09b7891`, and both new migration files were absent from that checkout. Production migration state, backup/restore verification, staging validation, authenticated acceptance checks, and live uniform accounting reconciliation remain unverified. Deployment is gated on CI diagnosis, migration readiness, outstanding acceptance checks, and explicit release approval.
+
+## Release stabilization snapshot - 2026-12-20
+
+This dated snapshot is authoritative for branch and release facts and supersedes the earlier 2026-12-17 branch/deployment paragraph above. Earlier feature evidence remains useful but is not a current production acceptance result.
+
+- PR #62 is open and GitHub reports it mergeable. Its head is `c9b11c7f7608c28fd3c92d435ba0d40f815e9a99`; its three commits are `0175a80`, `9e20eca`, and `c9b11c7`.
+- GitHub Actions execution is unavailable due to a confirmed billing restriction. The owner has deferred billing resolution; this is not treated as an application defect. The equivalent full local smoke workflow was not run because this workspace lacks MariaDB 10.11.18/Docker and an approved isolated test database. See the alternative validation record in `TEST_RESULTS.md`.
+- The focused local Student/Fees/Exam/route/migration/Inventory/Attendance suite passed **715 tests** on 2026-12-20 in 128.51 seconds.
+- Migrations 081 and 082 are additive `CREATE TABLE IF NOT EXISTS` statements for new InnoDB history tables, ordered after migration 080 and each other. They have local MariaDB 10.11.18 validation evidence, but no representative staging run or production application. The live Render checkout reported by the operator did not contain either migration file.
+- A verified production backup/restore, production schema inspection, permanent Render-to-EcoWebHosting connectivity mitigation, live financial reconciliation, and the authenticated browser/print/role acceptance checks remain unverified.
+- Recommendation: **NO-GO** for production migration, merge, or deploy until an approved full smoke validation and the migration, backup, database-connectivity, and critical acceptance gates are evidenced. This snapshot does not authorize those actions.
 
 Latest broad focused regression refresh (2026-12-17): **578 passed** across the Student route integration, Inventory isolation, and Student service test files. A follow-up profile/uniform/register subset passed **8 tests**. Exact-viewport synthetic Edge checks confirm 390px document width and keyboard scrolling for both registers after the Admission CSS correction. Authenticated role and live-data behavior, touch interaction, print, production migration, and accounting checks listed in `KNOWN_LIMITATIONS.md` remain outstanding; Phase 7 is active.
 
