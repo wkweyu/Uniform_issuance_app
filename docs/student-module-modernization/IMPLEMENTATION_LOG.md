@@ -834,3 +834,9 @@ For each PR record: date, PR/commit, files changed, page(s), authorization bound
 - GitHub PR metadata still reports #62 open and mergeable; combined commit status has no statuses. Repository metadata access did not expose branch protection rules, and no Render settings connector is available. Required-check and deployment-gate settings remain unverified; confirm in GitHub branch rules and Render service settings before release.
 - Staging data, production backup/restore, current Render-to-EcoWebHosting connectivity, authenticated integration acceptance, and live uniform-account reconciliation cannot be verified from this workspace. No production database was contacted or modified.
 - Recommendation remains **NO-GO**. Local automated regression is recorded in `TEST_RESULTS.md`; it does not substitute for the blocked full smoke workflow or the remaining release evidence.
+
+## 2026-12-20 - Production access preflight
+
+- PR #62 documentation commit `66dd9012a54af1d699f58f2ffe3bc393999fe6de` was pushed to `fix/student-profile-tabs`. GitHub reports the PR head at that revision and lists migrations 081 and 082 in the PR.
+- A guarded read-only production status preflight stopped locally because the requested production host/port/database did not match the current execution environment and database user/password credentials were unavailable. No database connection or `migrate_db.py --status` process was started. No secrets were printed or changed.
+- Production migration status, journal/checksums, current schema, backup/restore and Render connectivity remain unverified. No production migration, PR merge or Render deploy occurred.

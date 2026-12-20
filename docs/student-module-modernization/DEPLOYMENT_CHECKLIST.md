@@ -46,6 +46,7 @@ Current recommendation: **NO-GO**. PR #62 is open at `c9b11c7`. Its Smoke Tests 
 
 ## Alternative release validation - 2026-12-20
 
+- [ ] Production status preflight with explicit target and securely supplied credentials. **Stopped before DB access on 2026-12-20:** requested target fields did not match this execution environment and DB credentials were unavailable; journal and pending list unknown.
 - [x] Confirm the reviewed PR revision and inspect `.github/workflows/smoke-tests.yml`.
 - [ ] Execute the full workflow locally with MariaDB 10.11.18 and the approved isolated test schema. **Blocked:** Docker/MariaDB server absent; local port 3306 service identity unknown; no approved local DB credentials/identity. No DB was contacted.
 - [ ] Validate migrations 081/082 against representative staging data and inspect journal/checksums and resulting structures.

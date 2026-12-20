@@ -4,6 +4,10 @@
 
 CI disposition: GitHub Actions execution unavailable due to a confirmed billing restriction. Equivalent controlled local smoke validation used as an alternative release assurance mechanism.
 
+## Production migration preflight - 2026-12-20
+
+A guarded read-only status preflight stopped before invoking `migrate_db.py`: this execution environment did not contain matching `DB_HOST`, `DB_PORT`, and `DB_NAME` values for the requested target, nor `DB_USER`/`DB_PASSWORD` credentials. No production connection, status query, or migration was run. Journal/checksum state and pending migration list therefore remain unknown.
+
 The full `.github/workflows/smoke-tests.yml` workflow was inspected. Its executable steps require Python 3.12, MariaDB 10.11.18, installing `requirements.txt`, validating an ephemeral MariaDB identity, running the guarded migration initializer and `--status`, seeding an isolated administrator, starting Flask, probing `/health`, then running `smoke_tests.py` authentication and functional checks.
 
 Local execution result: **NOT RUN / BLOCKED before database setup**. Python 3.12.10 is installed. Docker is unavailable; no MariaDB server binary or service is installed. Port 3306 responds locally, but its service identity is unknown. The repository's active config is not a loopback test target and has no configured DB credentials. It was not contacted. No approved isolated MariaDB target or identity was available, so the migration runner, migration status, app startup, health probe, and `smoke_tests.py` were not executed. This is not a pass and does not claim that GitHub Actions passed.
