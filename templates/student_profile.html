@@ -7,7 +7,22 @@
     {% if value is none or value|string|trim == '' or value|string|trim == '-' %}{{ missing_label }}{% else %}{{ value }}{% endif %}
 {%- endmacro %}
 {% macro display_profile_date(value) -%}
-    {{ format_profile_date(value) }}
+    {% if value is none or value|string|trim in ('', '-') %}
+        Not recorded
+    {% else %}
+        {% set date_text = value.strftime('%Y-%m-%d') if value.strftime is defined else value|string %}
+        {{ format_profile_date(date_text[:10]) }}
+    {% endif %}
+{%- endmacro %}
+{% macro profile_initials(student) -%}
+    {% set name = ((student.FName or '') ~ ' ' ~ (student.MName or '') ~ ' ' ~ (student.SName or student.LName or ''))|trim %}
+    {% set parts = name.split() %}
+    {% set initials = namespace(value='') %}
+    {% for part in parts[:2] %}{% set initials.value = initials.value ~ part[0] %}{% endfor %}
+    {{ initials.value|upper or 'S' }}
+{%- endmacro %}
+{% macro display_profile_currency(value) -%}
+    {{ (value or 0)|currency|replace('$', '') }}
 {%- endmacro %}
 <style>
     /* Dedicated Formal Print Sheet */
@@ -39,147 +54,69 @@
 </style>
 
 <!-- WEB UI STUDENT PROFILE -->
+{% set displayed_student_status = display_student_status(student.blocked) %}
 <div class="print-hide student-page student-profile" data-active-profile-tab="{{ active_profile_tab or 'overview' }}">
-    <!-- Breadcrumbs & Quick Action Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+    <div class="student-profile-topbar">
         <nav class="flex text-sm text-gray-500" aria-label="Breadcrumb">
             <ol class="flex items-center space-x-2">
                 <li><a href="{{ url_for('index') }}" class="hover:text-blue-600">Home</a></li>
                 <li><i class="fas fa-chevron-right text-[10px] mx-1 text-gray-400"></i></li>
                 <li><a href="{{ url_for('students.students_list') }}" class="hover:text-blue-600">Students</a></li>
                 <li><i class="fas fa-chevron-right text-[10px] mx-1 text-gray-400"></i></li>
-                <li class="font-bold text-gray-900">#{{ student.AdmNo }} {{ student.FName }} {{ student.SName }}</li>
+                <li class="font-bold text-gray-900">#{{ student.AdmNo }} {{ student.FName }} {{ student.SName or student.LName }}</li>
             </ol>
         </nav>
         <div class="student-toolbar">
-            <button type="button" onclick="window.print()" class="student-btn student-btn--secondary">
-                <i class="fas fa-print mr-1.5"></i> Print Official Record Sheet
-            </button>
-            <a href="{{ url_for('students.print_admission_form', admno=student.AdmNo) }}"
-               class="student-btn student-btn--secondary">
-                <i class="fas fa-file-alt mr-1.5" aria-hidden="true"></i> Print Admission Form
-            </a>
-            {% if can_view_fees %}
-            <a href="{{ url_for('students.student_fee_statement', admno=student.AdmNo) }}"
-               class="student-btn student-btn--secondary">
-                <i class="fas fa-file-invoice-dollar mr-1.5" aria-hidden="true"></i> Fee Statement
+            {% if can_edit_student %}
+            <a href="{{ url_for('students.edit_student', admno=student.AdmNo) }}" class="student-btn student-btn--primary student-btn--compact">
+                <i class="fas fa-edit" aria-hidden="true"></i> Edit Profile
             </a>
             {% endif %}
-            {% if can_edit_student %}
-            <a href="{{ url_for('students.edit_student', admno=student.AdmNo) }}" class="student-btn student-btn--primary">
-                <i class="fas fa-edit mr-1.5"></i> Edit Profile
-            </a>
+            <details class="student-action-menu">
+                <summary class="student-btn student-btn--secondary student-btn--compact">More actions <i class="fas fa-chevron-down" aria-hidden="true"></i></summary>
+                <div class="student-action-menu__panel">
+                    <button type="button" onclick="window.print()" class="student-action-menu__item"><i class="fas fa-print" aria-hidden="true"></i> Print Official Record Sheet</button>
+                    <a href="{{ url_for('students.print_admission_form', admno=student.AdmNo) }}" class="student-action-menu__item"><i class="fas fa-file-alt" aria-hidden="true"></i> Print Admission Form</a>
+                    {% if can_view_fees %}
+                    <a href="{{ url_for('students.student_fee_statement', admno=student.AdmNo) }}" class="student-action-menu__item"><i class="fas fa-file-invoice-dollar" aria-hidden="true"></i> Fee Statement</a>
+                    {% endif %}
+                </div>
+            </details>
+            {% if can_manage_student_status %}
+            <details class="student-action-menu">
+                <summary class="student-btn student-btn--secondary student-btn--compact">Manage status <i class="fas fa-chevron-down" aria-hidden="true"></i></summary>
+                <div class="student-action-menu__panel student-action-menu__panel--status">
+                    <form action="{{ url_for('students.toggle_student_status', admno=student.AdmNo) }}" method="POST" class="student-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <label for="student-status-reason" class="block text-xs font-semibold text-gray-700 mb-1">Reason for status change</label>
+                        <textarea id="student-status-reason" name="reason" rows="3" maxlength="500" required class="w-full mb-2 text-xs" placeholder="Brief administrative reason; avoid sensitive details"></textarea>
+                        {% if displayed_student_status == 'Blocked' %}
+                        <button type="submit" class="student-btn student-btn--primary w-full">Activate Student Record</button>
+                        {% else %}
+                        <button type="submit" class="student-btn student-btn--danger w-full">Block Student Record</button>
+                        {% endif %}
+                    </form>
+                </div>
+            </details>
             {% endif %}
         </div>
     </div>
 
-    <div class="student-profile-grid">
-        <!-- Left Column: Key Student Identity & Contact Card -->
-        <div class="space-y-4">
-            <div class="student-card overflow-hidden">
-                <div class="h-12 bg-blue-800" aria-hidden="true"></div>
-                <div class="px-4 pb-4 pt-0">
-                    <div class="relative flex justify-center -mt-8 mb-3">
-                        <div class="w-16 h-16 bg-white rounded-xl p-1 shadow-md border border-gray-100">
-                            <div class="w-full h-full bg-blue-50 text-blue-700 rounded-lg flex items-center justify-center font-black text-xl">
-                                {{ (student.FName or 'S')[0] }}{{ (student.SName or student.LName or 'S')[0] }}
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="text-center mb-4 px-2">
-                        <h2 class="text-lg font-bold text-gray-900 leading-tight">
-                            {{ student.FName or '' }} {% if student.MName %}{{ student.MName }} {% endif %}{{ student.SName or student.LName or '' }}
-                        </h2>
-                        <div class="flex items-center justify-center gap-2 mt-2 flex-wrap">
-                            <span class="text-blue-700 font-mono font-bold text-xs bg-blue-50 px-2.5 py-1 rounded-md border border-blue-100">#{{ student.AdmNo }}</span>
-                            <span class="inline-flex items-center px-2.5 py-1 bg-slate-100 text-slate-700 rounded-md text-xs font-bold">
-                                <i class="fas fa-venus-mars mr-1 text-slate-400 text-[10px]"></i> {{ 'Male' if student.Sex == 'M' else ('Female' if student.Sex == 'F' else display_profile_value(student.Sex)) }}
-                            </span>
-                            {% set displayed_student_status = display_student_status(student.blocked) %}
-                            {% if displayed_student_status == 'Blocked' %}
-                                <span class="student-badge student-badge--danger">Blocked</span>
-                            {% elif displayed_student_status == 'Active' %}
-                                <span class="student-badge student-badge--success">Active</span>
-                            {% else %}
-                                <span class="student-badge student-badge--neutral">{{ displayed_student_status }}</span>
-                            {% endif %}
-                        </div>
-                    </div>
-
-                    <div class="space-y-2 pt-3 border-t border-gray-100 text-xs">
-                        <div class="flex justify-between items-center">
-                            <span class="text-gray-500">Current Class</span>
-                            <span class="font-bold text-gray-900 bg-blue-50 text-blue-800 px-2.5 py-1 rounded-lg border border-blue-100">
-                                {{ display_profile_value(student.class_name, 'Unassigned') }}{% if student.stream is not none and student.stream|string|trim not in ('', '-') %} ({{ student.stream }}){% endif %}
-                            </span>
-                        </div>
-                        <div class="flex justify-between items-center">
-                            <span class="text-gray-500">Class Group</span>
-                            <span class="font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-100">
-                                {{ display_profile_value(student.class_group, 'Not assigned') }}
-                            </span>
-                        </div>
-                        <div class="flex justify-between items-center">
-                            <span class="text-gray-500">Age</span>
-                            <span class="font-bold text-gray-800">
-                                {{ student.age ~ ' yrs' if student.age is defined and student.age is not none else 'Not recorded' }}
-                            </span>
-                        </div>
-                        <div class="flex justify-between items-center">
-                            <span class="text-gray-500">Category</span>
-                            <span class="font-bold text-gray-800">{{ display_profile_value(student.category) }}</span>
-                        </div>
-                        <div class="flex justify-between items-center">
-                            <span class="text-gray-500">Transport Info</span>
-                            <span class="font-bold text-indigo-700">
-                                {% if student.transport_info is not none and student.transport_info|string|trim not in ('', '-') %}
-                                    {{ student.transport_info }}
-                                {% elif student.route_id %}
-                                    Route #{{ student.route_id }}
-                                {% else %}
-                                    No transport route
-                                {% endif %}
-                            </span>
-                        </div>
-                        <div class="flex justify-between items-center">
-                            <span class="text-gray-500">Academic Year</span>
-                            <span class="font-bold text-gray-800">{{ display_profile_value(student.thisYear) }}</span>
-                        </div>
-                        <div class="flex justify-between items-center">
-                            <span class="text-gray-500">Admission Date</span>
-                            <span class="font-bold text-gray-700">{{ display_profile_date(student.Date_Adm) }}</span>
-                        </div>
-                    </div>
-
-                    {% if can_manage_student_status %}
-                    <div class="mt-4 pt-3 border-t border-gray-100">
-                        <form action="{{ url_for('students.toggle_student_status', admno=student.AdmNo) }}" method="POST" class="student-form">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <label for="student-status-reason" class="block text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1">Reason for status change</label>
-                            <textarea id="student-status-reason" name="reason" rows="2" maxlength="500" required
-                                        class="w-full mb-2 text-xs"
-                                      placeholder="Brief administrative reason; avoid sensitive details"></textarea>
-                            {% if displayed_student_status == 'Blocked' %}
-                                <button type="submit" class="student-btn student-btn--primary w-full">
-                                    <i class="fas fa-check-circle mr-1.5"></i> Activate Student Record
-                                </button>
-                            {% else %}
-                                <button type="submit" class="student-btn student-btn--danger w-full">
-                                    <i class="fas fa-ban mr-1.5"></i> Block Student Record
-                                </button>
-                            {% endif %}
-                        </form>
-                    </div>
-                    {% endif %}
-                </div>
+    <section class="student-identity-strip" aria-label="Student identity">
+        <div class="student-profile-avatar" aria-hidden="true">{{ profile_initials(student) }}</div>
+        <div class="student-identity-main">
+            <h1>{{ student.FName or '' }}{% if student.MName %} {{ student.MName }}{% endif %} {{ student.SName or student.LName or '' }}</h1>
+            <div class="student-identity-meta">
+                <span class="student-id-chip">Admission #{{ student.AdmNo }}</span>
+                <span>{{ display_profile_value(student.class_name, 'Unassigned') }}{% if student.stream is not none and student.stream|string|trim not in ('', '-') %} · {{ student.stream }}{% endif %}</span>
+                <span class="student-badge student-badge--{{ 'danger' if displayed_student_status == 'Blocked' else 'success' if displayed_student_status == 'Active' else 'neutral' }}">{{ displayed_student_status }}</span>
+                <span>{{ 'Male' if student.Sex == 'M' else ('Female' if student.Sex == 'F' else display_profile_value(student.Sex)) }}</span>
+                {% if student.category %}<span>{{ student.category }}</span>{% endif %}
             </div>
-
         </div>
+    </section>
 
-        <!-- Right Column: Navigation Tabs & Information Sections -->
-        <div class="space-y-4">
-            <!-- Navigation Tabs Bar -->
+    <section class="student-profile-workspace" aria-label="Student profile workspace">
             <div class="student-card student-profile-tabs" role="tablist" aria-label="Student profile sections">
                 <button type="button" role="tab" aria-selected="{{ 'true' if active_profile_tab == 'overview' else 'false' }}" aria-controls="tab-overview" tabindex="{{ '0' if active_profile_tab == 'overview' else '-1' }}" data-profile-tab="overview" id="tab-overview-btn" class="student-profile-tab">
                     <i class="fas fa-user mr-1.5"></i> Overview
@@ -214,6 +151,20 @@
             </div>
 
             <div id="tab-overview" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-overview-btn" tabindex="0" {% if active_profile_tab != 'overview' %}hidden{% endif %}>
+                <div class="student-overview-grid">
+                <section class="student-card student-profile-detail p-4" aria-labelledby="student-overview-details">
+                    <h3 id="student-overview-details" class="font-bold text-gray-900 text-sm mb-3">Student Details</h3>
+                    <dl class="student-overview-fields">
+                        <div><dt>Admission date</dt><dd>{{ display_profile_date(student.Date_Adm) }}</dd></div>
+                        <div><dt>Date of birth</dt><dd>{{ display_profile_date(student.DoB) }}{% if student.age is not none %} <span class="text-gray-500">({{ student.age }} years)</span>{% endif %}</dd></div>
+                        <div><dt>Gender</dt><dd>{{ 'Male' if student.Sex == 'M' else ('Female' if student.Sex == 'F' else display_profile_value(student.Sex)) }}</dd></div>
+                        <div><dt>Category</dt><dd>{{ display_profile_value(student.category) }}</dd></div>
+                        <div><dt>Current class</dt><dd>{{ display_profile_value(student.class_name, 'Unassigned') }}{% if student.stream is not none and student.stream|string|trim not in ('', '-') %} ({{ student.stream }}){% endif %}</dd></div>
+                        <div><dt>Class group</dt><dd>{{ display_profile_value(student.class_group, 'Not assigned') }}</dd></div>
+                        <div><dt>Transport route</dt><dd>{{ display_profile_value(student.transport_info, 'Route not available' if student.route_id else 'Not recorded') }}</dd></div>
+                        <div><dt>Most recent academic year</dt><dd>{{ display_profile_value(academic_history[0].thisYear if academic_history else none) }}</dd></div>
+                    </dl>
+                </section>
                 <div class="student-card student-profile-detail p-4 mb-4">
                     <h3 class="font-bold text-gray-900 text-sm mb-4 flex items-center">
                         <i class="fas fa-users text-blue-600 mr-2"></i> Parent & Guardian Information
@@ -264,7 +215,7 @@
                     {% endif %}
                 </div>
                 {% if can_manage_student_status %}
-                <details class="student-card student-profile-detail p-4 mt-4">
+                <details class="student-card student-profile-detail p-4">
                     <summary class="font-bold text-gray-900 text-sm cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
                         <i class="fas fa-clock-rotate-left text-amber-600 mr-2" aria-hidden="true"></i>
                         Student Status History
@@ -288,6 +239,7 @@
                     {% endif %}
                 </details>
                 {% endif %}
+                </div>
             </div>
 
             <div id="tab-activity" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-activity-btn" tabindex="0" {% if active_profile_tab != 'activity' %}hidden{% endif %}>
@@ -310,7 +262,7 @@
                             {% if event.reference or event.amount is not none %}
                             <div class="mt-1 flex flex-wrap items-center gap-x-3 text-xs">
                                 {% if event.reference %}<span class="font-mono text-gray-500">Ref: {{ event.reference }}</span>{% endif %}
-                                {% if event.amount is not none %}<span class="font-semibold text-gray-800">KES {{ event.amount|currency }}</span>{% endif %}
+                                {% if event.amount is not none %}<span class="font-semibold text-gray-800">KES {{ display_profile_currency(event.amount) }}</span>{% endif %}
                             </div>
                             {% endif %}
                             <div class="mt-1 flex flex-wrap gap-3 text-xs font-semibold">
@@ -469,15 +421,15 @@
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         <div class="p-4 bg-slate-50 border border-slate-200 rounded-xl">
                             <span class="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">Total Billed</span>
-                            <span class="text-lg font-extrabold text-gray-900">KES {{ (total_billed or 0)|currency }}</span>
+                            <span class="text-lg font-extrabold text-gray-900">KES {{ display_profile_currency(total_billed) }}</span>
                         </div>
                         <div class="p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
                             <span class="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block mb-1">Total Paid</span>
-                            <span class="text-lg font-extrabold text-emerald-800">KES {{ (total_paid or 0)|currency }}</span>
+                            <span class="text-lg font-extrabold text-emerald-800">KES {{ display_profile_currency(total_paid) }}</span>
                         </div>
                         <div class="p-4 bg-rose-50 border border-rose-200 rounded-xl">
                             <span class="text-[10px] font-bold text-rose-700 uppercase tracking-wider block mb-1">Outstanding Balance</span>
-                            <span class="text-lg font-extrabold text-rose-800">KES {{ (outstanding_balance or 0)|currency }}</span>
+                            <span class="text-lg font-extrabold text-rose-800">KES {{ display_profile_currency(outstanding_balance) }}</span>
                         </div>
                     </div>
 
@@ -507,16 +459,16 @@
                                             <span class="text-[10px] font-semibold text-blue-600">Term {{ display_profile_value(term_rec.term_number) }}</span>
                                         </td>
                                         <td class="p-3 text-right font-medium text-gray-900" data-label="Billed / Charges">
-                                            KES {{ ((term_rec.charges or 0) + (term_rec.debits or 0))|currency }}
+                                            KES {{ display_profile_currency((term_rec.charges or 0) + (term_rec.debits or 0)) }}
                                         </td>
                                         <td class="p-3 text-right font-semibold text-emerald-700" data-label="Paid">
-                                            KES {{ (term_rec.payments or 0)|currency }}
+                                            KES {{ display_profile_currency(term_rec.payments) }}
                                         </td>
                                         <td class="p-3 text-right font-medium text-purple-700" data-label="Waivers / Credits">
-                                            KES {{ ((term_rec.waivers or 0) + (term_rec.credits or 0))|currency }}
+                                            KES {{ display_profile_currency((term_rec.waivers or 0) + (term_rec.credits or 0)) }}
                                         </td>
                                         <td class="p-3 text-right font-bold {% if (term_rec.closing_balance or 0) > 0 %}text-rose-700{% else %}text-emerald-700{% endif %}" data-label="Term Balance">
-                                            KES {{ (term_rec.closing_balance or 0)|currency }}
+                                            KES {{ display_profile_currency(term_rec.closing_balance) }}
                                         </td>
                                     </tr>
                                     {% endfor %}
@@ -547,7 +499,7 @@
                                         <td class="p-3 font-mono font-bold text-blue-700" data-label="Receipt #">{{ display_profile_value(fee.rcptno or fee.receipt_no) }}</td>
                                         <td class="p-3 text-gray-600" data-label="Date">{{ display_profile_date(fee.date_of_payment or fee.date) }}</td>
                                         <td class="p-3 font-medium text-gray-700" data-label="Mode">{{ display_profile_value(fee.payment_mode) }}</td>
-                                        <td class="p-3 font-bold text-emerald-700 text-right" data-label="Amount">KES {{ (fee.amount_paid or fee.amount or 0)|currency }}</td>
+                                        <td class="p-3 font-bold text-emerald-700 text-right" data-label="Amount">KES {{ display_profile_currency(fee.amount_paid or fee.amount) }}</td>
                                     </tr>
                                     {% endfor %}
                                 </tbody>
@@ -596,7 +548,7 @@
                                 </a>
                             </td>
                             <td>{{ display_profile_date(receipt.issued_on) }}</td>
-                            <td class="text-right font-semibold text-gray-900">KES {{ (receipt.total or 0)|currency }}</td>
+                            <td class="text-right font-semibold text-gray-900">KES {{ display_profile_currency(receipt.total) }}</td>
                         </tr>
                         {% endfor %}
                         </tbody>
@@ -662,7 +614,6 @@
                 </div>
             </div>
         </div>
-    </div>
 </div>
 
 <!-- PRINTABLE FORMAL OFFICIAL STUDENT RECORD SHEET -->
@@ -671,7 +622,7 @@
         <div>
             <h1 style="font-size: 16pt; font-weight: bold; color: #1e3a8a; margin: 0;">{{ school.school_name if school is defined and school and school.school_name else 'SCHOOL MANAGEMENT SYSTEM' }}</h1>
             <h2 style="font-size: 12pt; font-weight: bold; margin: 4px 0 0 0;">OFFICIAL STUDENT CUMULATIVE RECORD SHEET</h2>
-            <p style="font-size: 8pt; color: #475569; margin: 2px 0 0 0;">Generated on: {{ display_profile_date(now) if now is defined and now else '' }}</p>
+            <p style="font-size: 8pt; color: #475569; margin: 2px 0 0 0;">Generated on: {{ format_profile_date(now) if now is defined and now else '' }}</p>
         </div>
         <div style="text-align: right; font-size: 8pt; color: #475569;">
             <p style="font-weight: bold; margin: 0;">OFFICIAL FILE RECORD</p>
@@ -721,9 +672,9 @@
             <th style="padding: 5px; border: 1px solid #cbd5e1; text-align: left;">Current Outstanding Balance</th>
         </tr>
         <tr>
-            <td style="padding: 5px; border: 1px solid #cbd5e1;">KES {{ total_billed|currency }}</td>
-            <td style="padding: 5px; border: 1px solid #cbd5e1;">KES {{ total_paid|currency }}</td>
-            <td style="padding: 5px; border: 1px solid #cbd5e1; font-weight: bold;">KES {{ outstanding_balance|currency }}</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1;">KES {{ display_profile_currency(total_billed) }}</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1;">KES {{ display_profile_currency(total_paid) }}</td>
+            <td style="padding: 5px; border: 1px solid #cbd5e1; font-weight: bold;">KES {{ display_profile_currency(outstanding_balance) }}</td>
         </tr>
     </table>
     {% endif %}

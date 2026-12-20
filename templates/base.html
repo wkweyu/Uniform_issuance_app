@@ -213,9 +213,10 @@
                 <div class="flex justify-between items-center py-3">
                     <div class="flex items-center space-x-3">
                         {% if school.school_logo %}
-                        <img src="{{ url_for('static', filename=school.school_logo) }}" alt="Logo" class="h-9 w-9 rounded-lg object-contain bg-white p-0.5">
+                        <img src="{{ url_for('static', filename=school.school_logo) }}" alt="{{ school.school_name }} logo" class="h-9 w-9 rounded-lg object-contain bg-white p-0.5" onerror="this.hidden=true; this.nextElementSibling.hidden=false">
+                        <span class="school-brand-logo__fallback" hidden aria-hidden="true"><i class="fas fa-school"></i></span>
                         {% else %}
-                        <span class="text-2xl">🎒</span>
+                        <span class="school-brand-logo__fallback" aria-hidden="true"><i class="fas fa-school"></i></span>
                         {% endif %}
                         <h1 class="text-xl font-bold truncate max-w-[220px]">{{ school.school_name }}</h1>
                         {% if session.get('logged_in') and session.get('is_admin') %}

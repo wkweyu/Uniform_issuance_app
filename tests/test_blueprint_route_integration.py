@@ -6738,16 +6738,17 @@ def test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_
     assert b'OFFICIAL STUDENT CUMULATIVE RECORD SHEET' in response.data
     assert b'SCHOOL MANAGEMENT SYSTEM</h1>' not in response.data
     assert b'FINANCIAL SUMMARY STATEMENT' in response.data
-    assert b"03 Jan 2026, 11:00" in response.data
+    assert b"03 Jan 2026" in response.data
     assert b"06 May 2014" in response.data
-    assert b"Not assigned" in response.data
+    assert b'class="student-overview-grid"' in response.data
+    assert b"KES 0.00" in response.data
     assert b"Unassigned" in response.data
     assert b"Not recorded" in response.data
     assert b"National ID</span>" in response.data
     assert b'font-mono font-bold text-gray-800">0</span>' in response.data
     assert re.search(rb'Gender:</td>\s*<td[^>]*>X</td>', response.data)
     assert re.search(rb'Category:</td>\s*<td[^>]*>Not recorded</td>', response.data)
-    assert b"No transport route" in response.data
+    assert b"Transport route</dt><dd>Not recorded" in response.data
     assert b"(-)" not in response.data
     assert b'student-badge student-badge--danger">Blocked</span>' in response.data
     assert b"Activate Student Record" in response.data
