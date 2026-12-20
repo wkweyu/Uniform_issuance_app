@@ -345,7 +345,10 @@ def test_exam_subjects_include_class_subjects_for_students_without_enrollments()
     assert [subject['id'] for subject in subjects] == [1, 2]
 
 
-def test_exam_subjects_use_individual_enrollments_when_all_students_have_them():
+@pytest.mark.parametrize('include_historical', [False, True])
+def test_exam_subjects_use_individual_enrollments_when_all_students_have_them(
+    include_historical,
+):
     connection = RecordingConnection(
         responses=[
             ('one', {
@@ -362,9 +365,19 @@ def test_exam_subjects_use_individual_enrollments_when_all_students_have_them():
     )
     service = ExamManagementService(connection, school_id=13)
 
-    subjects = service.get_exam_subjects_for_class(4, 5)
+    subjects = service.get_exam_subjects_for_class(
+        4, 5, include_historical=include_historical
+    )
 
     assert [subject['id'] for subject in subjects] == [2]
+    allocation_queries = [
+        connection.cursor_obj.executed[index][0]
+        for index in (2, 3)
+    ]
+    assert all(
+        ('ca.is_current = TRUE' in query) is (not include_historical)
+        for query in allocation_queries
+    )
 
 
 def test_exam_rankings_assign_tied_places_and_exclude_unmarked_students(monkeypatch):
@@ -416,7 +429,11 @@ def test_class_tabulation_counts_zero_and_missing_as_zero_but_keeps_states(monke
     }
     subject = {'id': 12, 'name': 'Mathematics', 'code': 'MTH'}
     monkeypatch.setattr(service, '_get_exam_class_details', lambda *_args: class_info)
-    monkeypatch.setattr(service, 'get_exam_subjects_for_class', lambda *_args: [subject])
+    monkeypatch.setattr(
+        service,
+        'get_exam_subjects_for_class',
+        lambda *_args, **_kwargs: [subject],
+    )
     monkeypatch.setattr(
         service,
         'get_marks_for_class_subject',
@@ -443,7 +460,11 @@ def test_class_tabulation_counts_zero_and_missing_as_zero_but_keeps_states(monke
     assert class_data['entered_mark_count'] == 2
 
 
-def test_class_tabulation_excludes_unenrolled_subjects_from_learner_average(monkeypatch):
+@pytest.mark.parametrize('include_historical', [False, True])
+def test_class_tabulation_excludes_unenrolled_subjects_from_learner_average(
+    monkeypatch,
+    include_historical,
+):
     connection = RecordingConnection(
         responses=[
             ('all', [
@@ -476,7 +497,7 @@ def test_class_tabulation_excludes_unenrolled_subjects_from_learner_average(monk
     monkeypatch.setattr(
         service,
         'get_exam_subjects_for_class',
-        lambda *_args: [
+        lambda *_args, **_kwargs: [
             {'id': 12, 'name': 'Mathematics', 'code': 'MTH'},
             {'id': 13, 'name': 'Science', 'code': 'SCI'},
         ],
@@ -494,10 +515,17 @@ def test_class_tabulation_excludes_unenrolled_subjects_from_learner_average(monk
     monkeypatch.setattr(service, 'get_class_grading_scale_id', lambda _class_id: None)
     monkeypatch.setattr(service, 'get_grade_for_mark', lambda *_args: None)
 
-    class_data = service.get_class_tabulation(4, 5)
+    class_data = service.get_class_tabulation(
+        4, 5, include_historical=include_historical
+    )
     students = {
         row['admno']: row for row in class_data['tabulation']
     }
+    allocation_queries = [query for query, _params in connection.cursor_obj.executed[:2]]
+    assert all(
+        ('ca.is_current = TRUE' in query) is (not include_historical)
+        for query in allocation_queries
+    )
 
     assert students['1001']['eligible_subjects'] == 2
     assert students['1001']['average'] == 50
@@ -550,6 +578,11 @@ def test_report_card_distinguishes_scored_absent_and_missing_marks(monkeypatch):
 
     result = service.get_student_results('1001', 4)
 
+    allocation_query, allocation_params = connection.cursor_obj.executed[0]
+    assert 'e.academic_year_id = ca.academic_year_id' in allocation_query
+    assert 'ca.is_current' not in allocation_query
+    assert allocation_params == (4, '1001', 13)
+
     assert [subject['state'] for subject in result['subjects']] == [
         'scored', 'absent', 'missing',
     ]
@@ -565,6 +598,40 @@ def test_report_card_distinguishes_scored_absent_and_missing_marks(monkeypatch):
         'absent_components': 0,
         'missing_components': 0,
     }
+
+
+def test_report_card_resolves_student_from_historical_exam_year(monkeypatch):
+    connection = RecordingConnection(responses=[
+        ('one', {
+            'AdmNo': '1001', 'FName': 'Ada', 'LName': 'Student',
+            'class_name': 'Grade 1 A', 'exam_name': 'Term 1', 'term': 1,
+            'academic_year': 2025, 'classID': 5,
+        }),
+    ])
+    service = ExamManagementService(connection, school_id=13)
+    monkeypatch.setattr(service, 'get_student_results', lambda *_args: {
+        'subjects': [], 'summary': {'subjects_taken': 0},
+    })
+    tabulation_calls = []
+
+    def get_tabulation(*_args, **kwargs):
+        tabulation_calls.append(kwargs)
+        return {
+            'tabulation': [{'admno': '1001', 'rank': 3, 'eligible_subjects': 2}],
+        }
+
+    monkeypatch.setattr(service, 'get_class_tabulation', get_tabulation)
+
+    result = service.get_report_card_data('1001', 4)
+
+    query, params = connection.cursor_obj.executed[0]
+    assert 'e.academic_year_id = ca.academic_year_id' in query
+    assert 'ca.is_current' not in query
+    assert params == (4, '1001', 13)
+    assert result['info']['academic_year'] == 2025
+    assert result['rank'] == 3
+    assert result['class_size'] == 1
+    assert tabulation_calls == [{'include_historical': True}]
 
 
 def test_most_improved_handles_previous_exam_without_requested_class(monkeypatch):
@@ -913,3 +980,23 @@ def test_fees_service_scopes_student_balance_to_school():
     query, params = connection.cursor_obj.executed[0]
     assert params == (2002, 44)
     assert 'where admno = %s and school_id = %s' in query.lower()
+
+
+def test_fees_service_defines_no_ledger_balance_as_zero():
+    connection = RecordingConnection(responses=[('one', None)])
+    service = FeesService(connection, school_id=44)
+
+    assert str(service.get_student_balance(2002)) == '0.00'
+
+
+def test_student_profile_fee_statement_summary_is_school_scoped():
+    connection = RecordingConnection(responses=[('all', [])])
+    service = FeesService(connection, school_id=44)
+
+    summary = service.get_student_statement_summary('QA-123')
+
+    assert summary == []
+    query, params = connection.cursor_obj.executed[0]
+    normalized_query = ' '.join(query.lower().split())
+    assert 'where fl.admno = %s and fl.school_id = %s' in normalized_query
+    assert params == ['QA-123', 44]

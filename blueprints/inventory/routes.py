@@ -1,10 +1,10 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, g, jsonify
-from extensions import csrf
 from core.permissions import admin_required, login_required
 from core.db import get_db_connection
 from blueprints.inventory.services import InventoryService
 from blueprints.classes.services import ClassManagementService
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 inventory_bp = Blueprint('inventory', __name__)
 
@@ -23,11 +23,16 @@ def _required_int(value, field_name):
         raise ValueError(f"{field_name} is required and must be a valid integer.")
 
 
-def _parse_float(value, field_name, default=0):
+def _parse_money(value, field_name, default=0):
     try:
-        return float(value if value not in (None, '') else default)
-    except (TypeError, ValueError):
+        amount = Decimal(str(value if value not in (None, '') else default).strip())
+    except (InvalidOperation, TypeError, ValueError):
         raise ValueError(f"{field_name} must be a valid number.")
+    if not amount.is_finite():
+        raise ValueError(f"{field_name} must be a finite number.")
+    if amount.as_tuple().exponent < -2:
+        raise ValueError(f"{field_name} must use no more than two decimal places.")
+    return amount
 
 @inventory_bp.route('/admin/add_uniform_item', methods=['POST'])
 @login_required
@@ -66,20 +71,40 @@ def manage_uniform_items():
         if request.method == 'POST':
             item_name = request.form.get('item_name')
             class_group = request.form.get('class_group')
-            price = _parse_float(request.form.get('price', 0), 'price')
-            service.update_price(item_name, class_group, price)
-            flash(f"Price updated for {item_name} ({class_group}).", "success")
+            price = _parse_money(request.form.get('price', 0), 'price')
+            if price < 0:
+                raise ValueError('price must be zero or greater.')
+            if request.form.get('action') == 'add_price':
+                service.add_uniform_price(item_name, class_group, price)
+                flash(f"Price configured for {item_name} ({class_group}).", "success")
+            else:
+                service.update_price(item_name, class_group, price)
+                flash(f"Price updated for {item_name} ({class_group}).", "success")
 
-        prices = service.get_all_prices()
+        price_rows = service.get_all_prices()
         class_groups = service.get_class_groups()
+        uniform_items = sorted({
+            row['item_name'] for row in price_rows
+            if row.get('item_name')
+        }, key=str.casefold)
+        prices = {
+            (row['item_name'], row['class_group']): row.get('price')
+            for row in price_rows
+            if row.get('item_name') and row.get('class_group')
+        }
 
-        return render_template('manage_prices.html', prices=prices, class_groups=class_groups)
+        return render_template(
+            'manage_prices.html',
+            prices=prices,
+            class_groups=class_groups,
+            uniform_items=uniform_items,
+        )
     except ValueError as e:
         flash(f"Error: {str(e)}", "error")
-        return redirect(url_for('inventory.manage_stock'))
+        return redirect(url_for('inventory.manage_uniform_items'))
     except Exception as e:
         flash(f"Error: {str(e)}", "error")
-        return redirect(url_for('inventory.manage_stock'))
+        return redirect(url_for('inventory.manage_uniform_items'))
     finally: connection.close()
 
 @inventory_bp.route('/admin/term_dates', methods=['GET', 'POST'])
@@ -166,19 +191,36 @@ def issue_uniform():
     connection = get_db_connection(); service = InventoryService(connection)
     try:
         # Check for search by AdmNo
-        admno = request.args.get('admno')
+        admno = (request.args.get('admno') or '').strip()
         student = service.get_student_by_admno(admno) if admno else None
 
         # Get items for issuance
         items = []
+        issuance_error = None
+        show_price_manager_link = False
+        if admno and not student:
+            issuance_error = (
+                f"Student {admno} was not found in the active school. "
+                "Check the admission number and selected school."
+            )
         if student:
-            stock_by_name = {
-                row['item_name']: row.get('current_stock', 0)
-                for row in service.get_stock_levels()
-            }
-            items = service.get_uniform_items_for_group(student.get('class_group'))
-            for item in items:
-                item['stock'] = stock_by_name.get(item['item_name'], 0)
+            class_group = str(student.get('class_group') or '').strip()
+            if not class_group:
+                issuance_error = (
+                    "This student has no current class group in the active school. "
+                    "Assign the student to a class before issuing uniforms."
+                )
+            else:
+                items = service.get_uniform_issuance_items(class_group)
+                if not items:
+                    show_price_manager_link = True
+                    issuance_error = (
+                        f"No uniform items are configured for the {class_group} class group. "
+                        "Check this school's uniform prices."
+                    )
+                for item in items:
+                    item['stock'] = item.get('current_stock', 0)
+                    item['inventory_configured'] = bool(item.get('item_id'))
 
         # Get term info
         term_info = service.get_current_term()
@@ -192,10 +234,12 @@ def issue_uniform():
             'issue_form.html',
             student=student,
             items=items,
+            issuance_error=issuance_error,
+            show_price_manager_link=show_price_manager_link,
             term_info=term_info,
             student_name=student_name,
-            class_name=student.get('display_name', '') if student else '',
-            admno=student.get('AdmNo', '') if student else '',
+            class_name=(student.get('display_name') or '') if student else '',
+            admno=(student.get('AdmNo') or admno) if student else admno,
             year=term_info.get('year') if term_info else '',
             term=term_info.get('term_number') if term_info else '',
         )
@@ -203,7 +247,6 @@ def issue_uniform():
 
 @inventory_bp.route('/submit_issuance', methods=['POST'])
 @login_required
-@csrf.exempt
 def submit_issuance():
     connection = get_db_connection(); service = InventoryService(connection)
     try:

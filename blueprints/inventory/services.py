@@ -1,8 +1,10 @@
 import pymysql
 from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Dict, List, Optional
 from core.audit import audit_log
 from core.tenancy import require_current_school_id
+from blueprints.fees.services import FeesError, FeesService
 from flask import g
 
 class InventoryService:
@@ -28,6 +30,58 @@ class InventoryService:
     def get_uniform_items_for_group(self, class_group: str) -> List[Dict]:
         self.cursor.execute("SELECT item_name, price FROM uniform_prices WHERE class_group = %s AND school_id = %s", (class_group, self.school_id))
         return self.cursor.fetchall()
+
+    def get_uniform_issuance_items(self, class_group: str) -> List[Dict]:
+        """Load a class catalog and same-school stock in one read.
+
+        Older catalog rows may store either the configured class-group name or
+        its code. Resolve both forms through this school's class-group settings
+        so existing prices remain usable after the profile starts displaying
+        the configured name.
+        """
+        self.cursor.execute("""
+            SELECT up.item_name, up.class_group AS configured_group, up.price, ist.item_id,
+                   COALESCE(ist.current_stock, 0) AS current_stock
+            FROM uniform_prices up
+            LEFT JOIN class_group_settings cgs
+                ON cgs.school_id = up.school_id
+                AND (
+                    CONVERT(cgs.name USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                    CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                    OR CONVERT(cgs.code USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                       CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                )
+            LEFT JOIN item_stock ist
+                ON CONVERT(ist.item_name USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                   CONVERT(up.item_name USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                AND ist.school_id = up.school_id
+            WHERE up.school_id = %s
+              AND (
+                    CONVERT(up.class_group USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                    CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                    OR (
+                        cgs.id IS NOT NULL
+                        AND (
+                            CONVERT(up.class_group USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                            CONVERT(cgs.name USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                            OR CONVERT(up.class_group USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                               CONVERT(cgs.code USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                        )
+                    )
+              )
+            ORDER BY up.item_name,
+                     CASE WHEN CONVERT(up.class_group USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                                    CONVERT(cgs.name USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                          THEN 0 ELSE 1 END,
+                     up.class_group
+        """, (class_group, class_group, self.school_id, class_group))
+
+        # If a legacy database has both code-keyed and name-keyed rows for an
+        # item, prefer the configured name row and display one issuable item.
+        items_by_name = {}
+        for item in self.cursor.fetchall():
+            items_by_name.setdefault(item['item_name'], item)
+        return list(items_by_name.values())
 
     @audit_log('add_uniform_item')
     def add_uniform_item(self, item_name: str, class_groups: List[str]):
@@ -75,30 +129,108 @@ class InventoryService:
         """, (price, item_name, class_group, self.school_id))
         self.connection.commit()
 
+    @audit_log('add_uniform_price')
+    def add_uniform_price(self, item_name: str, class_group: str, price):
+        """Add a missing class-group price to an existing school uniform item."""
+        item_name = (item_name or '').strip()
+        class_group = (class_group or '').strip()
+        if not item_name or not class_group:
+            raise ValueError("Uniform item and class group are required.")
+
+        self.cursor.execute(
+            """
+            SELECT item_name
+            FROM uniform_prices
+            WHERE CONVERT(item_name USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                  CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+              AND school_id = %s
+            ORDER BY item_name
+            LIMIT 1
+            """,
+            (item_name, self.school_id),
+        )
+        item = self.cursor.fetchone()
+        if not item:
+            raise ValueError("Uniform item not found for the active school.")
+        item_name = item['item_name']
+
+        self.cursor.execute(
+            """
+            SELECT code, name
+            FROM class_group_settings
+            WHERE school_id = %s
+              AND (
+                    CONVERT(name USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                    CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                 OR CONVERT(code USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                    CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+              )
+            LIMIT 1
+            """,
+            (self.school_id, class_group, class_group),
+        )
+        group = self.cursor.fetchone()
+        if not group:
+            raise ValueError("Class group not found for the active school.")
+        class_group = group.get('name') or group['code']
+
+        self.cursor.execute(
+            """
+            SELECT 1
+            FROM uniform_prices
+            WHERE CONVERT(item_name USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                  CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+              AND CONVERT(class_group USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                  CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+              AND school_id = %s
+            LIMIT 1
+            """,
+            (item_name, class_group, self.school_id),
+        )
+        if self.cursor.fetchone():
+            raise ValueError("A price is already configured for this item and class group. Reload the page to edit it.")
+
+        try:
+            self.cursor.execute(
+                """
+                INSERT INTO uniform_prices (item_name, class_group, price, school_id)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (item_name, class_group, price, self.school_id),
+            )
+        except pymysql.err.IntegrityError as exc:
+            self.connection.rollback()
+            raise ValueError(
+                "This item and class-group combination cannot be added because it is already reserved in the uniform catalog."
+            ) from exc
+        self.connection.commit()
+
     def get_stock_levels(self) -> List[Dict]:
         self.cursor.execute("""
             SELECT up.item_name,
                 GROUP_CONCAT(DISTINCT up.class_group ORDER BY up.class_group) as class_groups,
+                ist.item_id,
                 COALESCE(ist.current_stock, 0) as current_stock,
                 COALESCE(ist.reorder_level, 10) as reorder_level,
                 ist.last_restock_date
             FROM uniform_prices up
             LEFT JOIN item_stock ist ON up.item_name = ist.item_name AND up.school_id = ist.school_id
             WHERE up.school_id = %s
-            GROUP BY up.item_name, ist.current_stock, ist.reorder_level, ist.last_restock_date
+            GROUP BY up.item_name, ist.item_id, ist.current_stock, ist.reorder_level, ist.last_restock_date
             ORDER BY up.item_name
         """, (self.school_id,))
         return self.cursor.fetchall()
 
     @audit_log('adjust_stock')
-    def adjust_stock(self, item_name: str, quantity: int, type: str, user_id: int, notes: str = "", reference: str = ""):
+    def adjust_stock(self, item_name: str, quantity: int, type: str, user_id: int, notes: str = "", reference: str = "", commit: bool = True):
         # Get current stock
         self.cursor.execute("SELECT current_stock, item_id FROM item_stock WHERE item_name = %s AND school_id = %s", (item_name, self.school_id))
         current = self.cursor.fetchone()
 
         if not current:
             self.cursor.execute("INSERT INTO item_stock (item_name, current_stock, reorder_level, updated_at, school_id) VALUES (%s, 0, 10, NOW(), %s)", (item_name, self.school_id))
-            self.connection.commit()
+            if commit:
+                self.connection.commit()
             self.cursor.execute("SELECT current_stock, item_id FROM item_stock WHERE item_name = %s AND school_id = %s", (item_name, self.school_id))
             current = self.cursor.fetchone()
 
@@ -119,7 +251,8 @@ class InventoryService:
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (item_id, type, quantity, prev_stock, new_stock, reference, notes, user_id, self.school_id))
 
-        self.connection.commit()
+        if commit:
+            self.connection.commit()
 
     def get_stock_movements(self, start_date: Optional[str] = None, end_date: Optional[str] = None) -> List[Dict]:
         query = """
@@ -151,8 +284,17 @@ class InventoryService:
         self.cursor.execute(query, params)
         return self.cursor.fetchall()
 
-    def get_current_term(self):
-        self.cursor.execute("SELECT id, term_number, year FROM uniform_term_dates WHERE CURDATE() BETWEEN start_date AND end_date AND school_id = %s LIMIT 1", (self.school_id,))
+    def get_current_term(self, for_update: bool = False):
+        query = """
+            SELECT id, term_number, year
+            FROM uniform_term_dates
+            WHERE CURDATE() BETWEEN start_date AND end_date AND school_id = %s
+            ORDER BY start_date DESC, id DESC
+            LIMIT 1
+        """
+        if for_update:
+            query += " FOR UPDATE"
+        self.cursor.execute(query, (self.school_id,))
         return self.cursor.fetchone()
 
     def get_all_term_dates(self):
@@ -172,76 +314,313 @@ class InventoryService:
 
     def get_student_by_admno(self, admno: str):
         self.cursor.execute("""
-            SELECT si.AdmNo, si.FName, si.MName, si.SName, c.display_name, cgs.name as class_group
+            SELECT si.AdmNo, si.FName, si.MName, si.SName,
+                   COALESCE(
+                       NULLIF(TRIM(c_current.display_name), ''),
+                       NULLIF(TRIM(c_current.class_name), ''),
+                       NULLIF(TRIM(c_legacy.display_name), ''),
+                       NULLIF(TRIM(c_legacy.class_name), '')
+                   ) AS display_name,
+                   COALESCE(
+                       cgs_current.name,
+                       NULLIF(TRIM(c_current.class_group), ''),
+                       cgs_legacy.name,
+                       NULLIF(TRIM(c_legacy.class_group), '')
+                   ) AS class_group
             FROM studentinfo si
-            JOIN class_allocation ca ON si.AdmNo = ca.student_id AND ca.is_current = TRUE AND ca.school_id = si.school_id
-            JOIN classes c ON ca.class_id = c.classID AND c.school_id = si.school_id
-            JOIN class_group_settings cgs ON c.class_group_code = cgs.code AND cgs.school_id = si.school_id
+            LEFT JOIN class_allocation modern_ca
+                ON modern_ca.id = (
+                    SELECT ca.id
+                    FROM class_allocation ca
+                    WHERE ca.student_id = si.AdmNo
+                      AND ca.school_id = si.school_id
+                      AND ca.is_current = TRUE
+                    ORDER BY ca.allocation_date DESC, ca.id DESC
+                    LIMIT 1
+                )
+            LEFT JOIN classes c_current
+                ON modern_ca.class_id = c_current.classID
+                AND modern_ca.school_id = c_current.school_id
+            LEFT JOIN class_group_settings cgs_current
+                ON CONVERT(c_current.class_group_code USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                   CONVERT(cgs_current.code USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                AND cgs_current.school_id = si.school_id
+            LEFT JOIN classallocation legacy_ca
+                ON legacy_ca.allocationID = (
+                    SELECT ca.allocationID
+                    FROM classallocation ca
+                    WHERE ca.AdmNo = si.AdmNo
+                      AND ca.school_id = si.school_id
+                    ORDER BY ca.AllcDate DESC, ca.allocationID DESC
+                    LIMIT 1
+                )
+            LEFT JOIN classes c_legacy
+                ON legacy_ca.classID = c_legacy.classID
+                AND legacy_ca.school_id = si.school_id
+            LEFT JOIN class_group_settings cgs_legacy
+                ON CONVERT(c_legacy.class_group_code USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                   CONVERT(cgs_legacy.code USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                AND cgs_legacy.school_id = si.school_id
             WHERE si.AdmNo = %s AND si.school_id = %s
         """, (admno, self.school_id))
         return self.cursor.fetchone()
 
-    def _assert_student_belongs_to_school(self, admno: str) -> None:
+    def _assert_student_belongs_to_school(self, admno: str) -> Dict:
         if not admno:
             raise ValueError("Student admission number is required.")
-        if not self.get_student_by_admno(admno):
+        student = self.get_student_by_admno(admno)
+        if not student:
             raise ValueError("Student not found for the active school.")
+        return student
 
-    def _assert_item_belongs_to_school(self, item_name: str) -> None:
-        self.cursor.execute(
-            "SELECT item_id FROM item_stock WHERE item_name = %s AND school_id = %s",
-            (item_name, self.school_id),
-        )
-        if not self.cursor.fetchone():
-            raise ValueError("Item not found for the active school.")
+    def _assert_item_belongs_to_school(
+        self, item_name: str, item_id: Optional[int] = None,
+    ) -> Dict:
+        if item_id is not None:
+            self.cursor.execute(
+                """
+                SELECT item_id, item_name, current_stock
+                FROM item_stock
+                WHERE item_id = %s AND school_id = %s
+                FOR UPDATE
+                """,
+                (item_id, self.school_id),
+            )
+        else:
+            # Keep compatibility with older in-app clients while new forms
+            # submit the stable inventory ID. Preserve the exact DB value;
+            # trimming it can make a displayed item fail the later lookup.
+            self.cursor.execute(
+                """
+                SELECT item_id, item_name, current_stock
+                FROM item_stock
+                WHERE item_name = %s AND school_id = %s
+                FOR UPDATE
+                """,
+                (item_name, self.school_id),
+            )
+        stock_record = self.cursor.fetchone()
+        if not stock_record:
+            raise ValueError(
+                f"No inventory stock record exists for {item_name or 'the selected item'} in the active school. "
+                "Stock may have changed since this form was opened; reload and verify this school's stock record before retrying."
+            )
+        return stock_record
 
-    def _validate_issuance_items(self, items) -> List[Dict]:
+    def _validate_issuance_items(self, items, class_group: str) -> List[Dict]:
         if not isinstance(items, list) or not items:
             raise ValueError("At least one issuance item is required.")
+        if not class_group:
+            raise ValueError("The student's class group is not configured for uniform pricing.")
 
         normalized_items = []
+        stock_records = {}
+        stock_records_by_name = {}
         for item in items:
             if not isinstance(item, dict):
                 raise ValueError("Each issuance item must be an object.")
 
-            item_name = (item.get('item_name') or '').strip()
-            if not item_name:
-                raise ValueError("Each issuance item must include an item name.")
+            submitted_name = item.get('item_name')
+            item_name = str(submitted_name) if submitted_name is not None else ''
+
+            raw_item_id = item.get('item_id')
+            item_id = None
+            if raw_item_id not in (None, ''):
+                try:
+                    item_id = int(raw_item_id)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError("Each issuance item must include a valid inventory item ID.")
+                if item_id <= 0:
+                    raise ValueError("Each issuance item must include a valid inventory item ID.")
+            if item_id is None and not item_name.strip():
+                raise ValueError("Each issuance item must include an item name or inventory item ID.")
 
             try:
-                quantity = int(item.get('quantity', 0))
-            except (TypeError, ValueError):
+                submitted_quantity = Decimal(str(item.get('quantity', 0)))
+            except (InvalidOperation, TypeError, ValueError):
                 raise ValueError("Each issuance item must include a valid quantity.")
 
+            if not submitted_quantity.is_finite() or submitted_quantity != submitted_quantity.to_integral_value():
+                raise ValueError("Each issuance item must include a whole-number quantity.")
+            try:
+                quantity = int(submitted_quantity)
+            except (OverflowError, ValueError):
+                raise ValueError("Each issuance item must include a valid quantity.")
             if quantity <= 0:
                 raise ValueError("Each issuance item must have a quantity greater than zero.")
 
             try:
-                price = float(item.get('price', 0))
-                total = float(item.get('total', 0))
-            except (TypeError, ValueError):
+                submitted_price = Decimal(str(item.get('price')))
+                submitted_total = Decimal(str(item.get('total')))
+            except (InvalidOperation, TypeError, ValueError):
                 raise ValueError("Each issuance item must include valid price and total values.")
 
-            if price < 0 or total < 0:
+            if not submitted_price.is_finite() or not submitted_total.is_finite():
+                raise ValueError("Each issuance item must include finite price and total values.")
+            if submitted_price < 0 or submitted_total < 0:
                 raise ValueError("Each issuance item must include non-negative price and total values.")
+            try:
+                submitted_price_cents = submitted_price.quantize(Decimal('0.01'))
+                submitted_total_cents = submitted_total.quantize(
+                    Decimal('0.01'), rounding=ROUND_HALF_UP,
+                )
+            except InvalidOperation:
+                raise ValueError("Each issuance item must include valid price and total precision.")
+            if submitted_price != submitted_price_cents:
+                raise ValueError("Uniform prices must use no more than two decimal places.")
 
-            self._assert_item_belongs_to_school(item_name)
+            if item_id is not None:
+                if item_id not in stock_records:
+                    stock_records[item_id] = self._assert_item_belongs_to_school(item_name, item_id)
+                stock_record = stock_records[item_id]
+            else:
+                if item_name not in stock_records_by_name:
+                    stock_record = self._assert_item_belongs_to_school(item_name)
+                    stock_records_by_name[item_name] = stock_record
+                    stock_records[stock_record['item_id']] = stock_record
+                stock_record = stock_records_by_name[item_name]
+            # Use the school-owned canonical item name for price lookup,
+            # stock movement, and receipt records. The client name is display
+            # data only when the stable inventory ID is present.
+            canonical_item_name = stock_record.get('item_name') or item_name
+
+            self.cursor.execute("""
+                SELECT MIN(price) AS minimum_price, MAX(price) AS maximum_price,
+                       COUNT(*) AS price_count
+                FROM uniform_prices
+                WHERE CONVERT(item_name USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                      CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                  AND CONVERT(class_group USING utf8mb4) COLLATE utf8mb4_unicode_ci =
+                      CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                  AND school_id = %s
+            """, (canonical_item_name, class_group, self.school_id))
+            configured_price = self.cursor.fetchone()
+            if not configured_price or not configured_price.get('price_count'):
+                raise ValueError(
+                    f"No uniform price is configured for {canonical_item_name} for this student's class group."
+                )
+            if configured_price['minimum_price'] is None or configured_price['maximum_price'] is None:
+                raise ValueError(
+                    f"No valid uniform price is configured for {canonical_item_name} for this student's class group."
+                )
+            if configured_price['minimum_price'] != configured_price['maximum_price']:
+                raise ValueError(
+                    f"Different prices are configured for {canonical_item_name} in this class group. "
+                    "Ask an administrator to correct the uniform price list."
+                )
+
+            try:
+                price = Decimal(str(configured_price['minimum_price'])).quantize(Decimal('0.01'))
+            except InvalidOperation:
+                raise ValueError(
+                    f"The configured price for {canonical_item_name} is invalid. "
+                    "Ask an administrator to correct the uniform price list."
+                )
+            if submitted_price != price:
+                raise ValueError(
+                    f"The configured price for {canonical_item_name} has changed. "
+                    "Reload the issuance form and try again."
+                )
+
+            try:
+                total = (price * quantity).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            except InvalidOperation:
+                raise ValueError(f"The quantity for {canonical_item_name} is too large to issue.")
+            if submitted_total_cents != total:
+                raise ValueError(
+                    f"The total for {canonical_item_name} does not match its quantity and configured price."
+                )
+
             normalized_items.append(
                 {
-                    'item_name': item_name,
+                    'item_id': stock_record.get('item_id'),
+                    'item_name': canonical_item_name,
                     'quantity': quantity,
                     'price': price,
                     'total': total,
                 }
             )
 
+        requested_by_item = {}
+        item_names_by_id = {}
+        for item in normalized_items:
+            requested_by_item[item['item_id']] = (
+                requested_by_item.get(item['item_id'], 0) + item['quantity']
+            )
+            item_names_by_id[item['item_id']] = item['item_name']
+
+        for item_id, requested_quantity in requested_by_item.items():
+            stock_record = stock_records[item_id]
+            item_name = (
+                stock_record.get('item_name')
+                or item_names_by_id.get(item_id)
+                or 'selected item'
+            )
+            raw_stock = stock_record.get('current_stock')
+            try:
+                available_stock = Decimal(str(raw_stock if raw_stock is not None else 0))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValueError(
+                    f"The recorded stock for {item_name} is invalid. "
+                    "Ask an administrator to correct the stock record."
+                )
+            if not available_stock.is_finite() or available_stock != available_stock.to_integral_value():
+                raise ValueError(
+                    f"The recorded stock for {item_name} is invalid. "
+                    "Ask an administrator to correct the stock record."
+                )
+            available_stock = int(available_stock)
+            if available_stock < 0:
+                raise ValueError(
+                    f"The recorded stock for {item_name} is negative. "
+                    "Correct the stock before issuing this item."
+                )
+            if requested_quantity > available_stock:
+                raise ValueError(
+                    f"Insufficient stock for {item_name}. Available: {available_stock}; "
+                    f"requested: {requested_quantity}."
+                )
+
         return normalized_items
+
+    def _post_uniform_fee_debit(
+        self, admno, term_info, year_id, issued_total, receipt_no, user_id,
+    ):
+        fees_service = FeesService(self.connection, school_id=self.school_id)
+        return fees_service.post_uniform_issuance_charge(
+            admno=admno,
+            year_id=year_id,
+            term_id=term_info['id'],
+            academic_year=term_info['year'],
+            term_number=term_info['term_number'],
+            amount=issued_total,
+            receipt_no=receipt_no,
+            user_id=user_id,
+            manage_transaction=False,
+        )
 
     @audit_log('process_uniform_issuance')
     def process_issuance(self, admno, items, user_id, receipt_no, total_amount):
         try:
-            self._assert_student_belongs_to_school(admno)
-            normalized_items = self._validate_issuance_items(items)
+            self.connection.begin()
+            student = self._assert_student_belongs_to_school(admno)
+            normalized_items = self._validate_issuance_items(items, student.get('class_group'))
+            term_info = self.get_current_term(for_update=True)
+            if not term_info or not term_info.get('year') or not term_info.get('term_number'):
+                raise ValueError('No active school term is configured for uniform issuance.')
+            self.cursor.execute("""
+                SELECT id FROM academic_years
+                WHERE year = %s AND school_id = %s
+                LIMIT 1 FOR UPDATE
+            """, (term_info['year'], self.school_id))
+            academic_year = self.cursor.fetchone()
+            if not academic_year:
+                raise ValueError('No academic year is configured for the active uniform term.')
+
+            issued_total = sum(
+                (item['total'] for item in normalized_items),
+                start=Decimal('0.00'),
+            ).quantize(Decimal('0.01'))
 
             # 1. Deduct stock and record movements
             for item in normalized_items:
@@ -251,14 +630,27 @@ class InventoryService:
                     'ISSUANCE', 
                     user_id, 
                     f"Issued to {admno}", 
-                    receipt_no
+                    receipt_no,
+                    commit=False,
                 )
 
                 # 2. Save to uniform_receipts
                 self.cursor.execute("""
-                    INSERT INTO uniform_receipts (receipt_no, AdmNo, item_name, quantity, price, total, issued_by, school_id, issued_on)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
-                """, (receipt_no, admno, item['item_name'], item['quantity'], item['price'], item['total'], user_id, self.school_id))
+                    INSERT INTO uniform_receipts
+                        (receipt_no, AdmNo, item_name, quantity, price, total, yr, term,
+                         issued_by, school_id, issued_on)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                """, (
+                    receipt_no, admno, item['item_name'], item['quantity'], item['price'],
+                    item['total'], term_info['year'], term_info['term_number'], user_id, self.school_id,
+                ))
+
+            try:
+                self._post_uniform_fee_debit(
+                    admno, term_info, academic_year['id'], issued_total, receipt_no, user_id,
+                )
+            except FeesError as exc:
+                raise ValueError(str(exc)) from exc
             
             self.connection.commit()
             return True

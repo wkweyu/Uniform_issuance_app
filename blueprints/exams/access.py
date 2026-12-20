@@ -114,13 +114,65 @@ class ExamAccessService:
              AND ca.academic_year_id = e.academic_year_id
              AND ca.school_id = e.school_id
             WHERE e.id = %s AND e.school_id = %s
-              AND ca.student_id = %s AND ca.is_current = TRUE
+              AND ca.student_id = %s
             LIMIT 1
             """,
             (exam_id, self.school_id, student_id),
         )
         row = self.cursor.fetchone()
         return row["class_id"] if row else None
+
+    def get_student_report_exam_ids(
+        self,
+        student_id: str,
+        exam_ids: list[int],
+    ) -> set[int]:
+        """Return exam IDs for which this user may view the student's report."""
+        normalized_exam_ids = sorted({
+            int(exam_id)
+            for exam_id in exam_ids
+            if str(exam_id).isdigit() and int(exam_id) > 0
+        })
+        if not normalized_exam_ids:
+            return set()
+
+        roles = self._get_roles()
+        if roles.intersection({"academic_administrator", "system_administrator"}):
+            return set(normalized_exam_ids)
+
+        placeholders = ", ".join(["%s"] * len(normalized_exam_ids))
+        self.cursor.execute(
+            f"""
+            SELECT DISTINCT e.id AS exam_id
+            FROM exam_series e
+            JOIN exam_classes ec
+              ON ec.exam_id = e.id AND ec.school_id = e.school_id
+            JOIN classes c
+              ON c.classID = ec.class_id AND c.school_id = ec.school_id
+             AND c.academic_year_id = e.academic_year_id
+            JOIN class_allocation ca
+              ON ca.class_id = ec.class_id
+             AND ca.academic_year_id = e.academic_year_id
+             AND ca.school_id = e.school_id
+            JOIN class_teachers ct
+              ON ct.class_id = ec.class_id
+             AND ct.academic_year_id = e.academic_year_id
+             AND ct.is_active = TRUE
+            WHERE e.school_id = %s AND ca.student_id = %s
+              AND ct.teacher_id = %s
+              AND e.id IN ({placeholders})
+            """,
+            (
+                self.school_id,
+                str(student_id),
+                self.user_id,
+                *normalized_exam_ids,
+            ),
+        )
+        return {
+            int(row["exam_id"])
+            for row in self.cursor.fetchall()
+        }
 
     def _get_exam_class_year(self, exam_id: int, class_id: int) -> Optional[int]:
         self.cursor.execute(

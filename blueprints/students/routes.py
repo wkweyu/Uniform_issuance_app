@@ -1,10 +1,20 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, g, jsonify, current_app
+from core import tenancy
 from core.permissions import admin_required, login_required
 from core.tenancy import require_current_school_id
-from blueprints.students.services import StudentService
+from blueprints.students.services import (
+    StudentService,
+    STUDENT_DATA_QUALITY_ISSUES,
+    build_profile_activity_timeline,
+    display_student_status,
+    format_admission_register_date,
+    normalize_bulk_admission_row,
+)
 from blueprints.fees.services import FeesService
 from blueprints.exams.services import ExamManagementService
+from blueprints.exams.access import ExamAccessService
 from blueprints.classes.services import ClassManagementService
+from blueprints.attendance.services import AttendanceService
 from datetime import date, datetime
 import csv
 import io
@@ -14,6 +24,20 @@ students_bp = Blueprint('students', __name__)
 def get_db_connection():
     from core.db import get_db_connection
     return get_db_connection()
+
+
+def _student_profile_has_module_access(module_code, school_id=None):
+    """Honor existing module grants before loading linked profile data."""
+    if session.get('is_super_admin', False):
+        return True
+
+    user_id = session.get('userNo')
+    active_school_id = school_id or session.get('school_id')
+    if not user_id or not active_school_id:
+        return False
+
+    allowed_modules = tenancy.get_user_allowed_modules(user_id, active_school_id) or set()
+    return module_code in allowed_modules
 
 def _required_int(value, field_name):
     try:
@@ -28,6 +52,22 @@ def _optional_int(value, field_name):
         return int(str(value).strip())
     except (TypeError, ValueError):
         raise ValueError(f'{field_name} must be a valid integer.')
+
+def _parse_optional_attendance_period(start_value, end_value):
+    start_value = (start_value or '').strip()
+    end_value = (end_value or '').strip()
+    if not start_value and not end_value:
+        return None, None, None
+    if not start_value or not end_value:
+        return None, None, 'Choose both a start date and an end date.'
+    try:
+        start_date = datetime.strptime(start_value, '%Y-%m-%d').date()
+        end_date = datetime.strptime(end_value, '%Y-%m-%d').date()
+    except ValueError:
+        return None, None, 'Enter valid attendance dates in YYYY-MM-DD format.'
+    if start_date > end_date:
+        return None, None, 'The attendance start date must be on or before the end date.'
+    return start_date.isoformat(), end_date.isoformat(), None
 
 def get_current_term_and_year():
     from core.helpers import get_current_term_and_year
@@ -115,7 +155,11 @@ def admit_student():
     fees_service = FeesService(connection, school_id=service.school_id)
     student_groups = fees_service.get_student_groups(active_only=True)
     connection.close()
-    return render_template('student.html', classes=classes, routes=routes, student_groups=student_groups)
+    form_data = request.form if request.method == 'POST' else {}
+    return render_template(
+        'student.html', classes=classes, routes=routes,
+        student_groups=student_groups, form_data=form_data,
+    )
 
 @students_bp.route('/admit/bulk', methods=['GET', 'POST'])
 @admin_required
@@ -144,14 +188,15 @@ def bulk_admit_students():
                     class_map[c['class_name'].strip().lower()] = c['classID']
 
             processed_rows = []
-            for row in raw_students:
+            seen_admission_numbers = set()
+            for source_row_number, row in enumerate(raw_students, start=2):
                 admno = (row.get('admno') or row.get('AdmNo') or row.get('AdmissionNo') or '').strip()
                 fname = (row.get('fname') or row.get('FName') or row.get('FirstName') or '').strip()
                 mname = (row.get('mname') or row.get('MName') or row.get('MiddleName') or '').strip()
                 lname = (row.get('lname') or row.get('LName') or row.get('LastName') or row.get('SName') or '').strip()
-                gender = (row.get('gender') or row.get('Gender') or row.get('Sex') or 'M').strip()
+                gender = (row.get('gender') or row.get('Gender') or row.get('Sex') or '').strip()
                 dob = (row.get('dob') or row.get('DoB') or row.get('DateOfBirth') or '').strip()
-                category = (row.get('category') or row.get('Category') or 'Day').strip()
+                category = (row.get('category') or row.get('Category') or '').strip()
                 raw_class = (row.get('class_name') or row.get('class') or row.get('Class') or '').strip()
                 raw_route = (row.get('transport_route') or row.get('route') or row.get('Route') or '').strip()
 
@@ -162,19 +207,45 @@ def bulk_admit_students():
                 p_address = (row.get('home_address') or row.get('address') or '').strip()
                 p_town = (row.get('residency') or row.get('hometown') or '').strip()
 
-                validation_errors = []
-                if not admno:
-                    validation_errors.append("Missing AdmNo")
-                elif service.check_admno_exists(admno):
-                    validation_errors.append("exists")
-
                 matched_class_id = class_map.get(raw_class.lower())
                 if not matched_class_id and raw_class.isdigit():
-                    matched_class_id = int(raw_class)
+                    candidate_class_id = int(raw_class)
+                    if candidate_class_id in {c.get('classID') for c in classes}:
+                        matched_class_id = candidate_class_id
 
                 matched_route_id = route_map.get(raw_route.lower())
                 if not matched_route_id and raw_route.isdigit():
-                    matched_route_id = int(raw_route)
+                    candidate_route_id = int(raw_route)
+                    if candidate_route_id in {r.get('id') for r in routes}:
+                        matched_route_id = candidate_route_id
+
+                row_values, validation_errors = normalize_bulk_admission_row({
+                    'admno': admno,
+                    'fname': fname,
+                    'mname': mname,
+                    'lname': lname,
+                    'gender': gender,
+                    'category': category,
+                    'class_id': matched_class_id,
+                    'route_id': matched_route_id,
+                    'parent_phone': p_phone,
+                })
+                admno = row_values['admno']
+                fname = row_values['fname']
+                mname = row_values['mname']
+                lname = row_values['lname']
+                gender = row_values['gender']
+                category = row_values['category']
+                matched_class_id = row_values['class_id']
+                matched_route_id = row_values['route_id']
+                if admno:
+                    admission_key = admno.casefold()
+                    if admission_key in seen_admission_numbers:
+                        validation_errors.append("Admission number is duplicated in this upload")
+                    else:
+                        seen_admission_numbers.add(admission_key)
+                    if service.check_admno_exists(admno):
+                        validation_errors.append("Admission number already exists")
 
                 has_sibling = False
                 if p_phone:
@@ -202,6 +273,7 @@ def bulk_admit_students():
                     'parent_id_no': p_id,
                     'home_address': p_address,
                     'residency': p_town,
+                    'source_row_number': source_row_number,
                     'is_valid': len(validation_errors) == 0,
                     'validation_errors': validation_errors,
                     'has_sibling': has_sibling
@@ -226,6 +298,20 @@ def finalize_bulk_import():
     try:
         success_count, error_count = service.bulk_import_students(data, user_id=session.get('userNo'))
         flash(f"Success: {success_count} students admitted. {error_count} skipped/failed.", "success" if error_count == 0 else "warning")
+        row_errors = getattr(service, 'bulk_import_row_errors', [])
+        if row_errors:
+            displayed_errors = []
+            for row_error in row_errors[:8]:
+                admission_number = str(row_error.get('admno') or '').strip()[:30]
+                row_label = f"Row {row_error.get('row', '?')}"
+                if admission_number:
+                    row_label += f" ({admission_number})"
+                reason = str(row_error.get('reason') or 'Record could not be processed.')[:180]
+                displayed_errors.append(f"{row_label}: {reason}")
+            omitted_count = len(row_errors) - len(displayed_errors)
+            if omitted_count > 0:
+                displayed_errors.append(f"and {omitted_count} more row(s)")
+            flash("Import row details: " + "; ".join(displayed_errors), "warning")
     except Exception as e:
         flash(f"Major error during processing: {str(e)}", "error")
     finally:
@@ -295,7 +381,10 @@ def edit_student(admno):
         }
 
         try:
-            service.update_student(admno, student_data, parent_data, class_id, academic_year_id)
+            service.update_student(
+                admno, student_data, parent_data, class_id, academic_year_id,
+                changed_by=session.get('userNo'),
+            )
             flash("Student profile updated successfully.", "success")
             return redirect(url_for('students.student_profile', admno=admno))
         except Exception as e:
@@ -311,7 +400,11 @@ def edit_student(admno):
     current_class_id = class_info['classID'] if class_info else None
     classes = service.get_classes()
     connection.close()
-    return render_template('edit_student.html', student=student, classes=classes, current_class_id=current_class_id)
+    form_data = request.form if request.method == 'POST' else {}
+    return render_template(
+        'edit_student.html', student=student, classes=classes,
+        current_class_id=current_class_id, form_data=form_data,
+    )
 
 @students_bp.route('/students')
 @login_required
@@ -323,22 +416,56 @@ def students_list():
     class_filter = request.args.get('class_filter', '').strip()
     status_filter = request.args.get('status', '').strip()
     route_filter = request.args.get('route_id', '').strip()
+    requested_gender = request.args.get('gender', '').strip().upper()
+    gender_filter = requested_gender if requested_gender in {'M', 'F'} else ''
+    requested_category = request.args.get('category', '').strip().casefold()
+    category_options = {'day': 'Day', 'boarding': 'Boarding', 'transport': 'Transport'}
+    category_filter = category_options.get(requested_category, '')
     start_date = request.args.get('start_date', '').strip()
     end_date = request.args.get('end_date', '').strip()
+    try:
+        if start_date:
+            start_date = datetime.strptime(start_date, '%Y-%m-%d').date().isoformat()
+        if end_date:
+            end_date = datetime.strptime(end_date, '%Y-%m-%d').date().isoformat()
+        if start_date and end_date and start_date > end_date:
+            raise ValueError('start date is after end date')
+    except ValueError:
+        flash('Enter a valid admission date range; the start date must be on or before the end date.', 'error')
+        start_date = end_date = ''
+    requested_academic_year = request.args.get('academic_year', '').strip()
+    print_all = request.args.get('print_all') == '1'
+    try:
+        requested_page = max(1, int(request.args.get('page', '1')))
+    except (TypeError, ValueError):
+        requested_page = 1
 
     route_id_int = int(route_filter) if route_filter and route_filter.isdigit() else None
+    try:
+        academic_year_filter = int(requested_academic_year) if requested_academic_year else None
+        if academic_year_filter is not None and academic_year_filter <= 0:
+            academic_year_filter = None
+    except (TypeError, ValueError):
+        academic_year_filter = None
 
-    students = service.get_students_list(
+    directory_result = service.get_students_list(
         query=q if q else None,
         class_filter=class_filter if class_filter else None,
         status_filter=status_filter if status_filter else None,
+        gender_filter=gender_filter or None,
+        category_filter=category_filter or None,
         route_filter=route_id_int,
         start_date=start_date if start_date else None,
         end_date=end_date if end_date else None,
-        year_cur=year_cur
+        academic_year_filter=academic_year_filter,
+        year_cur=year_cur,
+        page=None if print_all else requested_page,
+        per_page=None if print_all else 50,
     )
-    classes = service.get_classes()
-    routes = service.get_transport_routes()
+    students = directory_result['students']
+    classes = [] if print_all else service.get_classes(academic_year=academic_year_filter)
+    routes = [] if print_all else service.get_transport_routes()
+    academic_year_options = [] if print_all else service.get_academic_year_options()
     connection.close()
     return render_template(
         'student_list.html',
@@ -348,9 +475,55 @@ def students_list():
         q=q,
         selected_class=class_filter,
         status_filter=status_filter,
+        gender_filter=gender_filter,
+        category_filter=category_filter,
         selected_route_id=route_id_int,
         start_date=start_date,
-        end_date=end_date
+        end_date=end_date,
+        academic_year_filter=academic_year_filter,
+        academic_year_options=academic_year_options,
+        total_students=directory_result['total'],
+        page=directory_result['page'] or 1,
+        pages=directory_result['pages'],
+        page_size=directory_result['per_page'] or 50,
+        print_all=print_all,
+        display_student_status=display_student_status,
+    )
+
+@students_bp.route('/students/data-quality')
+@admin_required
+def student_data_quality():
+    connection = get_db_connection()
+    service = StudentService(connection)
+    query = (request.args.get('q') or '').strip()
+    requested_issue = (request.args.get('issue') or '').strip()
+    valid_issues = {key for key, _label, _flag in STUDENT_DATA_QUALITY_ISSUES}
+    issue_filter = requested_issue if requested_issue in valid_issues else ''
+    try:
+        requested_page = max(1, int(request.args.get('page', '1')))
+    except (TypeError, ValueError):
+        requested_page = 1
+
+    try:
+        result = service.get_student_data_quality(
+            query=query or None,
+            issue_filter=issue_filter or None,
+            page=requested_page,
+            per_page=50,
+        )
+    finally:
+        connection.close()
+
+    return render_template(
+        'student_data_quality.html',
+        students=result['students'],
+        total_students=result['total'],
+        page=result['page'],
+        pages=result['pages'],
+        query=query,
+        issue_filter=result['issue_filter'],
+        issue_options=STUDENT_DATA_QUALITY_ISSUES,
+        display_student_status=display_student_status,
     )
 
 @students_bp.route('/students/admission-book')
@@ -363,6 +536,15 @@ def admission_book():
     status_filter = request.args.get('status', '').strip().upper()
     start_date = request.args.get('start_date', '').strip()
     end_date = request.args.get('end_date', '').strip()
+    print_all = request.args.get('print_all') == '1'
+    page = request.args.get('page', '1')
+    page_sizes = [25, 50, 100, 200]
+    try:
+        per_page = int(request.args.get('per_page', '50'))
+    except (TypeError, ValueError):
+        per_page = 50
+    if per_page not in page_sizes:
+        per_page = 50
     valid_statuses = {'', 'ACTIVE', 'BLOCKED'}
     if status_filter not in valid_statuses:
         status_filter = ''
@@ -376,56 +558,96 @@ def admission_book():
             flash('Admission date range is invalid: the start date is after the end date.', 'error')
             start_date = end_date = ''
         classes = service.get_admission_register_classes()
-        students = service.get_admission_register(
+        result = service.get_admission_register_page(
             query=q or None,
             class_filter=class_filter or None,
             status_filter=status_filter or None,
             start_date=start_date or None,
-            end_date=end_date or None
+            end_date=end_date or None,
+            page=page,
+            per_page=per_page,
+            print_all=print_all,
         )
     except ValueError:
         flash('Enter valid admission dates to filter the register.', 'error')
         start_date = end_date = ''
         classes = service.get_admission_register_classes()
-        students = service.get_admission_register(
+        result = service.get_admission_register_page(
             query=q or None,
             class_filter=class_filter or None,
-            status_filter=status_filter or None
+            status_filter=status_filter or None,
+            page=page,
+            per_page=per_page,
+            print_all=print_all,
         )
     finally:
         connection.close()
 
     return render_template(
         'admission_book.html',
-        students=students,
+        students=result['students'],
+        total_records=result['total'],
+        page=result['page'] or 1,
+        pages=result['pages'],
+        page_size=result['per_page'] or 50,
+        print_all=print_all,
         classes=classes,
         q=q,
         class_filter=class_filter,
         status_filter=status_filter,
         start_date=start_date,
-        end_date=end_date
+        end_date=end_date,
+        page_sizes=page_sizes,
+        now=datetime.now(),
+        display_student_status=display_student_status,
+        format_admission_register_date=format_admission_register_date,
     )
 
 @students_bp.route('/students/parents')
 @login_required
 def parents_list():
     connection = get_db_connection()
-    service = StudentService(connection)
-    q = request.args.get('q', '').strip()
-    start_date = request.args.get('start_date', '').strip() or None
-    end_date = request.args.get('end_date', '').strip() or None
-    parents = service.get_parents_register(
-        query=q if q else None,
-        start_date=start_date,
-        end_date=end_date
-    )
-    connection.close()
+    try:
+        service = StudentService(connection)
+        q = request.args.get('q', '').strip()
+        start_date = request.args.get('start_date', '').strip()
+        end_date = request.args.get('end_date', '').strip()
+        print_all = request.args.get('print_all') == '1'
+        try:
+            page = max(1, int(request.args.get('page', '1')))
+        except (TypeError, ValueError):
+            page = 1
+
+        try:
+            start_date = date.fromisoformat(start_date).isoformat() if start_date else ''
+            end_date = date.fromisoformat(end_date).isoformat() if end_date else ''
+            if start_date and end_date and start_date > end_date:
+                raise ValueError('start date is after end date')
+        except ValueError:
+            flash('Enter a valid registration date range for the Parents Register.', 'error')
+            start_date = end_date = ''
+
+        result = service.get_parents_register(
+            query=q or None,
+            start_date=start_date or None,
+            end_date=end_date or None,
+            page=None if print_all else page,
+            per_page=None if print_all else 50,
+        )
+    finally:
+        connection.close()
     return render_template(
         'parents_register.html',
-        parents=parents,
+        parents=result['parents'],
+        total_records=result['total'],
+        page=result['page'] or 1,
+        pages=result['pages'],
+        page_size=result['per_page'] or 50,
+        print_all=print_all,
         q=q,
-        start_date=start_date or '',
-        end_date=end_date or ''
+        start_date=start_date,
+        end_date=end_date,
+        now=datetime.now(),
     )
 
 @students_bp.route('/student/<admno>')
@@ -466,33 +688,127 @@ def student_profile(admno):
             student['transport_info'] = route_data.get('name')
 
     academic_history = service.get_student_academic_history(admno)
-    issuance_history = service.get_uniform_history(admno)
+    can_view_uniforms = _student_profile_has_module_access(
+        'inventory_uniform', school_id=service.school_id
+    )
+    issuance_history = service.get_uniform_history(admno) if can_view_uniforms else []
     subjects = service.get_enrolled_subjects(admno)
     siblings = service.get_siblings(student.get('parent_phone'), admno) if student.get('parent_phone') else []
 
-    ledger_summary = service.get_fee_summary(admno)
+    can_view_fees = _student_profile_has_module_access('fees', school_id=service.school_id)
+    ledger_summary = service.get_fee_summary(admno) if can_view_fees else None
     total_billed = (ledger_summary['total_billed'] if ledger_summary else 0) or 0
     total_paid = (ledger_summary['total_paid'] if ledger_summary else 0) or 0
     outstanding_balance = (ledger_summary['current_balance'] if ledger_summary else 0) or 0
-    fee_history = service.get_payment_history(admno)
+    fee_history = service.get_payment_history(admno) if can_view_fees else []
 
     # Aggregated termly fee statement
-    fees_service = FeesService(connection, school_id=service.school_id)
-    termly_fee_statement = fees_service.get_student_statement_summary(admno)
+    if can_view_fees:
+        fees_service = FeesService(connection, school_id=service.school_id)
+        termly_fee_statement = fees_service.get_student_statement_summary(admno)
+    else:
+        termly_fee_statement = []
 
     exam_summaries = service.get_exam_summaries(admno)
     exam_service = ExamManagementService(connection, service.school_id)
+    exam_ids = [summary.get('exam_id') for summary in exam_summaries]
+    reportable_exam_ids = set()
+    if session.get('is_admin') or session.get('is_super_admin'):
+        reportable_exam_ids = {
+            int(exam_id) for exam_id in exam_ids
+            if exam_id is not None
+        }
+    elif exam_ids and session.get('userNo') is not None:
+        reportable_exam_ids = ExamAccessService(
+            connection,
+            int(service.school_id),
+            int(session['userNo']),
+        ).get_student_report_exam_ids(admno, exam_ids)
+
     for summary in exam_summaries:
         scale_id = exam_service.get_class_grading_scale_id(student.get('classID'))
         grade_rec = exam_service.get_grade_for_mark(summary['mean_mark'], scale_id)
         summary['mean_grade'] = grade_rec['grade'] if grade_rec else '-'
+        exam_id = summary.get('exam_id')
+        summary['report_url'] = (
+            url_for(
+                'exams.student_report_card',
+                exam_id=int(exam_id),
+                student_id=admno,
+            )
+            if exam_id is not None and int(exam_id) in reportable_exam_ids
+            else None
+        )
+
+    attendance_data = {'counts': {}, 'total_records': 0, 'records': []}
+    can_view_attendance = bool(session.get('is_admin', False))
+    can_edit_student = bool(session.get('is_admin', False))
+    can_manage_student_status = bool(session.get('is_admin', False))
+    status_history = (
+        service.get_student_status_history(admno, limit=10)
+        if can_manage_student_status else []
+    )
+    attendance_start_input = ''
+    attendance_end_input = ''
+    attendance_filter_error = None
+    if can_view_attendance:
+        attendance_start_input = (request.args.get('attendance_start_date') or '').strip()
+        attendance_end_input = (request.args.get('attendance_end_date') or '').strip()
+        attendance_start_date, attendance_end_date, attendance_filter_error = _parse_optional_attendance_period(
+            attendance_start_input, attendance_end_input
+        )
+        if not attendance_filter_error:
+            attendance_data = AttendanceService(
+                connection, school_id=service.school_id
+            ).get_student_attendance(
+                student.get('AdmNo'),
+                start_date=attendance_start_date,
+                end_date=attendance_end_date,
+                limit=30,
+            )
+
+    activity_timeline = build_profile_activity_timeline(
+        admission_date=student.get('Date_Adm'),
+        academic_history=academic_history,
+        payment_history=fee_history,
+        uniform_history=issuance_history,
+        subjects=subjects,
+        attendance_records=attendance_data.get('records'),
+        status_history=status_history,
+        include_attendance=can_view_attendance,
+        include_status_history=can_manage_student_status,
+        limit=50,
+    )
+
+    profile_tabs = {'overview', 'activity', 'academic', 'subjects', 'exams'}
+    if can_view_fees:
+        profile_tabs.add('fees')
+    if can_view_uniforms:
+        profile_tabs.add('uniform')
+    if can_view_attendance:
+        profile_tabs.add('attendance')
+    active_profile_tab = request.args.get('profile_tab', 'overview')
+    if active_profile_tab not in profile_tabs:
+        active_profile_tab = 'overview'
 
     connection.close()
     return render_template('student_profile.html',
                          student=student, academic_history=academic_history, issuance_history=issuance_history,
                          subjects=subjects, siblings=siblings, fee_history=fee_history, exam_summaries=exam_summaries,
                          total_paid=total_paid, total_billed=total_billed, outstanding_balance=outstanding_balance,
-                         termly_fee_statement=termly_fee_statement)
+                          termly_fee_statement=termly_fee_statement, attendance_data=attendance_data,
+                          attendance_start_date=attendance_start_input, attendance_end_date=attendance_end_input,
+                          attendance_filter_error=attendance_filter_error, active_profile_tab=active_profile_tab,
+                          activity_timeline=activity_timeline,
+                          can_view_fees=can_view_fees,
+                          can_view_uniforms=can_view_uniforms,
+                          can_edit_student=can_edit_student,
+                          can_view_attendance=can_view_attendance,
+                          can_manage_student_status=can_manage_student_status,
+                          status_history=status_history,
+                          format_profile_date=format_admission_register_date,
+                          display_student_status=display_student_status,
+                          now=datetime.now())
 
 @students_bp.route('/api/detect-siblings')
 @login_required
@@ -524,10 +840,22 @@ def search_parents():
 @students_bp.route('/student/<admno>/toggle_status', methods=['POST'])
 @admin_required
 def toggle_student_status(admno):
+    reason = (request.form.get('reason') or '').strip()
+    if not reason:
+        flash("Enter a reason before changing the student status.", "error")
+        return redirect(url_for('students.student_profile', admno=admno))
+    if len(reason) > 500:
+        flash("The status change reason must be 500 characters or fewer.", "error")
+        return redirect(url_for('students.student_profile', admno=admno))
+
     connection = get_db_connection()
     service = StudentService(connection)
     try:
-        new_status = service.toggle_status(admno)
+        new_status = service.toggle_status(
+            admno,
+            reason=reason,
+            changed_by=session.get('userNo'),
+        )
         if new_status is None:
             flash("Student not found", "error")
             return redirect(url_for('students.students_list'))
@@ -541,6 +869,9 @@ def toggle_student_status(admno):
 @students_bp.route('/student/<admno>/statement')
 @login_required
 def student_fee_statement(admno):
+    if not _student_profile_has_module_access('fees'):
+        flash('You do not have access to the Fees module.', 'error')
+        return redirect(url_for('students.student_profile', admno=admno))
     return redirect(url_for('fees.student_statement', admno=admno))
 
 @students_bp.route('/api/search_students_fees')
@@ -641,7 +972,11 @@ def api_add_students(class_id):
     connection = get_db_connection()
     class_service = ClassManagementService(connection)
     try:
-        count = class_service.allocate_students_to_class(class_id, [int(sid) for sid in student_ids])
+        count = class_service.allocate_students_to_class(
+            class_id,
+            [int(sid) for sid in student_ids],
+            changed_by=session.get('userNo'),
+        )
         return jsonify({'success': True, 'message': f'Successfully added {count} students'})
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400

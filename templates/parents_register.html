@@ -22,6 +22,10 @@
         overflow: visible;
     }
 
+    .parents-table-scroll {
+        min-width: 0;
+    }
+
     .parents-table th {
         background-color: #f8fafc;
         color: #475569;
@@ -47,7 +51,7 @@
 
     .child-badge {
         display: inline-flex;
-        align-items: center;
+        align-items: flex-start;
         background-color: #eff6ff;
         color: #1d4ed8;
         border: 1px solid #bfdbfe;
@@ -56,6 +60,38 @@
         padding: 0.25rem 0.625rem;
         margin: 0.125rem;
         border-radius: 9999px;
+        text-decoration: none;
+        line-height: 1.25;
+    }
+
+    .child-badge:hover,
+    .child-badge:focus-visible {
+        background-color: #dbeafe;
+        text-decoration: underline;
+        outline: 2px solid #2563eb;
+        outline-offset: 2px;
+    }
+
+    .child-badge__details {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: 0.15rem 0.45rem;
+        align-items: baseline;
+    }
+
+    .child-badge__meta {
+        color: #475569;
+        font-size: 0.6875rem;
+        font-weight: 500;
+    }
+
+    .parents-table th:first-child,
+    .parents-table td:first-child {
+        width: 4%;
+        min-width: 3rem;
+        white-space: nowrap;
+        overflow-wrap: normal;
+        word-break: normal;
     }
 
     /* Dedicated Print Report Styles */
@@ -92,6 +128,32 @@
             border-collapse: collapse !important;
             table-layout: fixed !important;
             display: table !important;
+        }
+
+        /* Allocate print width according to the content in each register column. */
+        .student-module .parents-table th:nth-child(1),
+        .student-module .parents-table td:nth-child(1) { width: 4% !important; }
+        .student-module .parents-table th:nth-child(2),
+        .student-module .parents-table td:nth-child(2) { width: 14% !important; }
+        .student-module .parents-table th:nth-child(3),
+        .student-module .parents-table td:nth-child(3) { width: 12% !important; }
+        .student-module .parents-table th:nth-child(4),
+        .student-module .parents-table td:nth-child(4) { width: 8% !important; }
+        .student-module .parents-table th:nth-child(5),
+        .student-module .parents-table td:nth-child(5) { width: 17% !important; }
+        .student-module .parents-table th:nth-child(6),
+        .student-module .parents-table td:nth-child(6) { width: 10% !important; }
+        .student-module .parents-table th:nth-child(7),
+        .student-module .parents-table td:nth-child(7) { width: 10% !important; }
+        .student-module .parents-table th:nth-child(8),
+        .student-module .parents-table td:nth-child(8) { width: 25% !important; }
+
+        .student-module .parents-table th:nth-child(1),
+        .student-module .parents-table td:nth-child(1) {
+            min-width: 12mm !important;
+            white-space: nowrap !important;
+            overflow-wrap: normal !important;
+            word-break: normal !important;
         }
 
         /* Keep the official register tabular when the mobile card rules are active. */
@@ -141,18 +203,39 @@
 
         .parents-table td {
             border: 1px solid #cbd5e1 !important;
-            padding: 5px 6px !important;
-            font-size: 8pt !important;
+            padding: 3px 4px !important;
+            font-size: 7.25pt !important;
+        }
+
+        .parents-table td:nth-child(3),
+        .parents-table td:nth-child(4),
+        .parents-table td:nth-child(7) {
+            white-space: nowrap !important;
+        }
+
+        .parents-table td:nth-child(5) {
+            overflow-wrap: anywhere !important;
         }
 
         .child-badge {
+            display: inline !important;
             background: transparent !important;
             border: none !important;
             color: #000000 !important;
             padding: 0 !important;
-            margin: 0 4px 0 0 !important;
-            font-size: 8pt !important;
+            margin: 0 !important;
+            font-size: 7pt !important;
             font-weight: normal !important;
+            text-decoration: none !important;
+        }
+
+        .child-badge__details {
+            display: inline !important;
+        }
+
+        .child-badge__meta {
+            color: #000000 !important;
+            font-size: 7pt !important;
         }
 
         .child-badge::after {
@@ -168,9 +251,10 @@
         display: none;
     }
 
-    @media (max-width: 800px) {
-        .parents-table-container {
+    @media screen and (max-width: 800px) {
+        .parents-table-scroll {
             overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
         }
 
         .parents-table {
@@ -231,16 +315,24 @@
             </div>
         </div>
         <div class="student-toolbar">
-            <button type="button" onclick="window.print()" class="student-btn student-btn--primary">
+            {% if print_all %}
+            <a href="{{ url_for('students.parents_list', q=q or None, start_date=start_date or None, end_date=end_date or None) }}"
+               class="student-btn student-btn--secondary">
+                <i class="fas fa-arrow-left" aria-hidden="true"></i> Back to Register
+            </a>
+            {% else %}
+            <a href="{{ url_for('students.parents_list', q=q or None, start_date=start_date or None, end_date=end_date or None, print_all=1) }}"
+               target="_blank" rel="noopener" class="student-btn student-btn--primary">
                 <i class="fas fa-print" aria-hidden="true"></i> Print Register
-            </button>
+            </a>
+            {% endif %}
         </div>
     </div>
 
     <!-- Search Toolbar & Filtering -->
     <div class="student-card print-hide mb-5">
-        <form method="GET" action="{{ url_for('students.parents_list') }}" class="student-card__body grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
-            <div class="relative flex-grow w-full lg:col-span-5">
+        <form method="GET" action="{{ url_for('students.parents_list') }}" class="student-card__body parents-register-filters grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            <div class="relative flex-grow w-full md:col-span-5">
                 <label class="block text-xs font-semibold text-gray-500 mb-1">Search Keyword</label>
                 <div class="relative">
                     <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
@@ -253,19 +345,19 @@
                 </div>
             </div>
 
-            <div class="w-full lg:col-span-2">
+            <div class="w-full md:col-span-2">
                 <label class="block text-xs font-semibold text-gray-500 mb-1">Registered From</label>
                 <input type="date" name="start_date" aria-label="Registration date from" value="{{ start_date or '' }}"
                        class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
             </div>
 
-            <div class="w-full lg:col-span-2">
+            <div class="w-full md:col-span-2">
                 <label class="block text-xs font-semibold text-gray-500 mb-1">Registered To</label>
                 <input type="date" name="end_date" aria-label="Registration date to" value="{{ end_date or '' }}"
                        class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:bg-white transition">
             </div>
 
-            <div class="student-toolbar w-full lg:col-span-3">
+            <div class="student-toolbar w-full md:col-span-3">
                 <button type="submit" class="student-btn student-btn--primary">
                     Filter
                 </button>
@@ -296,14 +388,14 @@
             </div>
             <div class="text-right text-xs text-gray-600">
                 <p class="font-bold text-gray-800">CONFIDENTIAL & PROPRIETARY</p>
-                <p class="mt-0.5">Total Records: {{ parents|length }}</p>
+                <p class="mt-0.5">Total Records: {{ total_records }}</p>
             </div>
         </div>
     </div>
 
     <!-- Table Container -->
     <div class="parents-table-container student-card">
-        <div>
+        <div class="parents-table-scroll" role="region" aria-label="Parents and guardians register table" tabindex="0">
             <table class="parents-table student-table w-full text-left border-collapse">
                 <caption class="sr-only">Parents and guardians register</caption>
                 <thead>
@@ -321,7 +413,7 @@
                 <tbody>
                     {% for p in parents %}
                     <tr>
-                        <td data-label="#" class="text-center font-medium text-gray-400 text-xs">{{ loop.index }}</td>
+                        <td data-label="#" class="text-center font-medium text-gray-400 text-xs">{{ ((page - 1) * page_size) + loop.index }}</td>
                         <td data-label="Parent / Guardian" class="font-bold text-gray-900">
                             {% if p.pName is none or p.pName in ('', '-') %}Not recorded{% else %}{{ p.pName }}{% endif %}
                         </td>
@@ -352,9 +444,16 @@
                             {% if p.children %}
                                 <div class="flex flex-wrap gap-1">
                                     {% for child in p.children %}
-                                        <span class="child-badge">
-                                            <i class="fas fa-child text-blue-500 mr-1 print-hide"></i>{{ child }}
-                                        </span>
+                                        <a class="child-badge"
+                                           href="{{ url_for('students.student_profile', admno=child.admno) }}"
+                                           aria-label="Open {{ child.name }} student profile, admission number {{ child.admno }}">
+                                            <i class="fas fa-child text-blue-500 mr-1 print-hide" aria-hidden="true"></i>
+                                            <span class="child-badge__details">
+                                                <span>{{ child.name }} (#{{ child.admno }})</span>
+                                                {% if child.class_name %}<span class="child-badge__meta">{{ child.class_name }}</span>{% endif %}
+                                                <span class="child-badge__meta">{{ child.status }}</span>
+                                            </span>
+                                        </a>
                                     {% endfor %}
                                 </div>
                             {% else %}
@@ -379,9 +478,34 @@
 
         <!-- Table Footer Summary -->
         <div class="print-hide px-4 py-3 bg-gray-50 border-t border-gray-200 text-xs text-gray-500 flex justify-between items-center">
-            <span>Showing {{ parents|length }} parent record(s)</span>
+            <span>
+                {% if parents %}
+                    Showing {{ ((page - 1) * page_size) + 1 }}–{{ ((page - 1) * page_size) + parents|length }} of {{ total_records }} parent record(s)
+                {% else %}
+                    Showing 0 of {{ total_records }} parent record(s)
+                {% endif %}
+            </span>
             <span>Sorted by date registered (Newest First)</span>
         </div>
     </div>
+
+    {% if not print_all and pages > 1 %}
+    <nav class="print-hide mt-4 flex items-center justify-between gap-3" aria-label="Parents register pages">
+        <a class="student-btn student-btn--secondary{% if page <= 1 %} opacity-50 pointer-events-none{% endif %}"
+           {% if page > 1 %}href="{{ url_for('students.parents_list', q=q or None, start_date=start_date or None, end_date=end_date or None, page=page - 1) }}"{% else %}aria-disabled="true"{% endif %}>
+            Previous
+        </a>
+        <span class="text-sm text-gray-600" aria-live="polite">Page {{ page }} of {{ pages }}</span>
+        <a class="student-btn student-btn--secondary{% if page >= pages %} opacity-50 pointer-events-none{% endif %}"
+           {% if page < pages %}href="{{ url_for('students.parents_list', q=q or None, start_date=start_date or None, end_date=end_date or None, page=page + 1) }}"{% else %}aria-disabled="true"{% endif %}>
+            Next
+        </a>
+    </nav>
+    {% endif %}
 </div>
+{% if print_all %}
+<script>
+    window.addEventListener('load', function () { window.print(); });
+</script>
+{% endif %}
 {% endblock %}
