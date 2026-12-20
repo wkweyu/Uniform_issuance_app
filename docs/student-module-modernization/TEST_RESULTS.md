@@ -1438,3 +1438,13 @@ Result: 1 passed. The rendered profile regression verifies the dedicated print s
 Command: `python -m pytest tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider`
 
 Result: **344 passed in 140.72 seconds** after removing mobile fixed-width table overrides from Admission Book and Parents Register and tightening the Student Profile identity/tab layout. The suite includes a regression assertion that the two register templates use the shared labeled mobile card rules and no longer set the 1120px/1050px minimum widths. Route/service/render tests passed. A real browser, computed-style inspection, target-size screenshots, physical print review, and deployed Render/CSS cache verification were unavailable; no visual browser result is claimed.
+
+
+## Student Profile correction and issuance investigation - 2026-12-20
+
+- Updated existing profile render expectations to cover the full-width Overview grid, admission-date display, KES formatting, and the descriptive transport placeholder without exposing a route ID.
+- The profile attendance route/render regression passed individually: **1 passed in 12.27 seconds**. A combined focused run of Student service tests plus profile and uniform route cases was run, but ended with one stale expectation (`No transport route`) after the presentation copy changed; that assertion was corrected to check the new descriptive Overview value. Rerun the combined command before release.
+- Existing numeric subject-code regression remains covered by `tests/test_students.py` and the string-normalization fix in `StudentService` timeline code.
+- No authenticated browser, screenshot, responsive viewport, print-to-PDF, production database, uniform write, or financial reconciliation test was performed in this slice.
+
+- Final combined focused rerun: **79 passed in 21.18 seconds** for `tests/test_students.py` plus the selected Student Profile, tab, uniform action, catalog error, and administrator shortcut route/render cases.

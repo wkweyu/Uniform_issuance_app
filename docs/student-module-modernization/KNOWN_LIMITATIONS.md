@@ -80,3 +80,9 @@ No representative staging database, confirmed restorable production backup, Rend
 - Admission Book and Parents Register mobile rules previously overrode the shared stacked-record CSS and forced 1120px/1050px horizontal tables. The source override has now been removed and covered by route/render regressions; rendered device-size and print behavior after the change remain unverified.
 - Student Profile identity spacing and tab-grid sizing were tightened in source. No current authenticated Profile screenshots or browser-computed styles were available, so the intended visible reduction in whitespace/scrolling is not yet proven.
 - No Playwright/Selenium package or usable browser command is installed in this environment. The current presentation follow-up passed 344 Student/route tests, which verify source/render output but do not establish visual layout, contrast, physical print quality or assistive-technology behavior.
+
+
+## Profile and uniform release limitations - 2026-12-20
+
+- Student Profile source changes are covered by local Jinja/Flask render tests, but visual acceptance at desktop, tablet, mobile, and print sizes is pending. No usable browser automation is installed, and the live Render revision and served CSS could not be inspected.
+- Uniform billing error is traced to an existing term/year relationship validation path. The likely failure condition is a missing or mismatched `uniform_term_dates.academic_year_id` value where that column exists; this remains a code-path hypothesis until checked against safe representative school data. No production query or write was made and no fee/inventory/term logic was changed.

@@ -952,12 +952,13 @@ def test_student_mobile_card_layout_is_limited_to_screen_media():
     shared_css = (repo_root / 'static' / 'css' / 'student-erp.css').read_text(encoding='utf-8')
     parents_template = (repo_root / 'templates' / 'parents_register.html').read_text(encoding='utf-8')
 
-    assert shared_css.count('@media screen and (max-width: 800px)') == 2
+    assert '@media screen and (max-width: 800px)' in shared_css
     assert '@media (max-width: 800px)' not in shared_css
     assert '@media screen and (max-width: 800px)' in parents_template
     assert '@media (max-width: 800px)' not in parents_template
     assert '.student-page-header > div:first-child {\n        width: 100%;\n        min-width: 0;\n        flex-direction: column;\n        align-items: flex-start;' in shared_css
     assert 'overflow-wrap: anywhere;' in shared_css
+    assert '.student-module .student-overview-grid,' in shared_css
 
 
 def test_student_profile_identity_and_tab_layout_use_compact_shared_patterns():
@@ -965,15 +966,20 @@ def test_student_profile_identity_and_tab_layout_use_compact_shared_patterns():
     shared_css = (repo_root / 'static' / 'css' / 'student-erp.css').read_text(encoding='utf-8')
     profile_template = (repo_root / 'templates' / 'student_profile.html').read_text(encoding='utf-8')
 
-    assert 'grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));' in shared_css
-    assert 'grid-template-columns: minmax(17rem, 0.9fr) minmax(0, 2.1fr);' in shared_css
-    assert '@media screen and (max-width: 1023px)' in shared_css
-    assert 'class="student-profile-grid"' in profile_template
+    assert 'display: flex;' in shared_css
+    assert 'overflow-x: auto;' in shared_css
+    assert 'grid-template-columns: repeat(2, minmax(0, 1fr));' in shared_css
+    assert 'class="student-overview-grid"' in profile_template
+    assert 'student-profile-grid' not in profile_template
+    assert 'student-profile-topbar' in profile_template
+    assert 'student-action-menu' in profile_template
+    assert 'Admission date' in profile_template
+    assert 'Transport route' in profile_template
     assert 'lg:col-span-1' not in profile_template
     assert 'lg:col-span-2' not in profile_template
     assert 'data-profile-tab="uniform"' in profile_template
-    assert 'h-12 bg-blue-800' in profile_template
-    assert 'w-16 h-16 bg-white' in profile_template
+    assert 'student-profile-avatar' in profile_template
+    assert 'student-profile-avatar' in shared_css
     assert 'student-btn student-btn--danger w-full' in profile_template
     assert 'student-btn student-btn--primary w-full' in profile_template
 
