@@ -68,11 +68,16 @@ def test_local_private_storage_round_trips_without_public_static_path(local_tmp_
         storage.get(key)
 
 
-def test_production_storage_never_falls_back_to_local(monkeypatch):
+@pytest.mark.parametrize('marker,value', [('RENDER', 'true'), ('APP_ENV', 'staging'), ('ENVIRONMENT', 'production')])
+def test_production_storage_never_falls_back_to_local(monkeypatch, marker, value):
     app = Flask(__name__)
-    monkeypatch.setenv('RENDER', 'true')
+    monkeypatch.delenv('RENDER', raising=False)
+    monkeypatch.delenv('APP_ENV', raising=False)
+    monkeypatch.delenv('ENVIRONMENT', raising=False)
+    monkeypatch.setenv(marker, value)
+    config = {'STUDENT_STORAGE_BACKEND': 'local', marker: True if marker == 'RENDER' else value}
     with app.app_context(), pytest.raises(PrivateStorageError, match='disabled in production'):
-        create_private_storage(config={'STUDENT_STORAGE_BACKEND': 'local', 'RENDER': True})
+        create_private_storage(config=config)
 
 
 class FakeCursor:

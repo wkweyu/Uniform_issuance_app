@@ -170,7 +170,8 @@ def create_private_storage(*, testing: bool = False, config: dict | None = None)
     production = (
         bool(setting('RENDER'))
         or bool(setting('RENDER_SERVICE_ID'))
-        or str(setting('APP_ENV', '')).lower() in {'production', 'prod'}
+        or str(setting('APP_ENV', '')).lower() in {'production', 'prod', 'staging'}
+        or str(setting('ENVIRONMENT', '')).lower() in {'production', 'prod', 'staging'}
         or str(setting('FLASK_ENV', '')).lower() == 'production'
     )
     if not backend:
