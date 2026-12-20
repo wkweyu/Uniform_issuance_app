@@ -1471,3 +1471,5 @@ Result: **344 passed in 140.72 seconds** after removing mobile fixed-width table
 
 The complete scoped command is running against the current implementation. Initial document and migration tests passed 11/11 in 0.73 seconds. No MariaDB connection or browser session was used.
 Final scoped regression result: `python -m pytest tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` — **357 passed in 130.14 seconds**. `python -m py_compile core/private_file_storage.py blueprints/students/documents.py blueprints/students/routes.py blueprints/auth/routes.py` also completed successfully. The earlier 11-test unit result is superseded by this final run.
+
+After adding the staging marker regression cases, the final full scoped command completed with **359 passed in 127.85 seconds**. This is the result for feature-branch commit `4f3211e`.
