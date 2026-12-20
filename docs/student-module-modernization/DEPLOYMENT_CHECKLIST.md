@@ -56,3 +56,14 @@ Historical release note: at the 2026-12-20 stabilization check PR #62 was still 
 - [ ] Inspect GitHub `main` branch protection and Render auto-deploy/required-check settings. PR metadata says mergeable and combined status is empty, but actual rules are not exposed by available connectors.
 
 CI disposition: GitHub Actions execution unavailable due to a confirmed billing restriction. A controlled local smoke run was proposed as an alternative release assurance mechanism but **was not executed**; do not report it as passed. The 715-test regression suite is separate evidence and does not cover the full smoke workflow. Production migration and deployment were not performed by this validation. GitHub later reported the PR merge; no current Render deploy revision is confirmed. Production readiness remains **NO-GO** until migration, backup, connectivity, and critical live acceptance evidence is complete.
+
+## SM2.1 private storage release prerequisites
+
+- [ ] Migration 083 is applied and journal/checksum status is clean in the reviewed environment.
+- [ ] `boto3` is installed from the application dependency manifest.
+- [ ] Production uses a private S3-compatible bucket with restricted application credentials, encryption, backup/retention policy and verified restore; no local ephemeral fallback is enabled.
+- [ ] Upload/download and denied cross-school/role cases are accepted in an authenticated browser session.
+- [ ] Photo replacement, document version history, verification and soft archive are verified; archived/replaced objects remain retained.
+- [ ] Render startup and health are verified with the private storage configuration.
+
+Do not mark the release ready solely from local unit tests. No production configuration or migration was changed by the SM2.1 implementation pass.

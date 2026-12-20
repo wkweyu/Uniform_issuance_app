@@ -1,5 +1,9 @@
 # Test Results
 
+## SM2 capability audit - 2026-12-20
+
+No tests were run for this repository-only capability audit. No application or schema changes were made. Existing test results in this file apply to their recorded revisions and do not certify SM2 capabilities; non-production functional, permission, tenant-isolation, storage, workflow, browser, and print acceptance is required during implementation milestones.
+
 ## Alternative release validation - 2026-12-20
 
 CI disposition: GitHub Actions execution unavailable due to a confirmed billing restriction. Equivalent controlled local smoke validation used as an alternative release assurance mechanism.
@@ -1456,3 +1460,29 @@ Result: **344 passed in 140.72 seconds** after removing mobile fixed-width table
 - Command: `python -m pytest tests/test_students.py::test_student_directory_visual_layout_uses_scoped_full_width_erp_rules tests/test_blueprint_route_integration.py::test_student_directory_renders_pagination_and_full_filtered_print_link -q -p no:cacheprovider` ? **2 passed in 8.26 seconds**.
 - Command: `python -m pytest tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` ? **346 passed in 149.38 seconds**. Tests cover the scoped full-width main, versioned stylesheet URL, content-weighted columns, no-break action behavior, disclosure menu, both pagination bars, preserved filters, existing selection/print controls, and admin-only Data Quality visibility.
 - An isolated local Flask visual harness rendered the current `student_list.html` and `base.html` with sanitized synthetic rows and returned HTTP 200. This verifies template rendering only. Edge and Chrome headless screenshot runs failed at browser startup with access denied on the shared Windows `plugin_browser_pipe_Default_`; error-page captures were discarded. Mandatory viewport screenshots, computed layout checks, browser interaction, and print verification remain **NOT VERIFIED**.
+
+## 2026-12-20 — SM2.1 initial automated validation
+
+- `tests/test_student_documents.py` and `tests/test_migration_083_student_private_documents.py`: **10 passed** in 0.68 seconds. Coverage includes valid/invalid image and PDF content, image resizing, private storage path/key checks, upload transaction, school-scoped student lookup and cleanup on failed upload, migration ordering and additive DDL checks.
+- Full scoped Student and route regression rerun is in progress; this note is provisional until its final result is recorded.
+- MariaDB 10.11.18 migration execution was not performed: the Windows MariaDB service is running, but the configured database identity is not available and no approved disposable database name/credentials were identified. No database connection was attempted.
+- Browser validation remains unverified. These unit and source-level checks do not prove live rendering, role/tenant acceptance, production S3 durability, backup/restore, migration journal state or production deployment.
+## Final SM2.1 focused regression result - 2026-12-20
+
+The complete scoped command is running against the current implementation. Initial document and migration tests passed 11/11 in 0.73 seconds. No MariaDB connection or browser session was used.
+Final scoped regression result: `python -m pytest tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` — **357 passed in 130.14 seconds**. `python -m py_compile core/private_file_storage.py blueprints/students/documents.py blueprints/students/routes.py blueprints/auth/routes.py` also completed successfully. The earlier 11-test unit result is superseded by this final run.
+
+After adding the staging marker regression cases, the final full scoped command completed with **359 passed in 127.85 seconds**. This is the result for feature-branch commit `4f3211e`.
+
+
+## 2026-12-20 - SM2.1 acceptance-gap regression
+
+- Targeted result after corrections: `tests/test_student_documents.py tests/test_migration_083_student_private_documents.py` passed 27 tests in 0.73 seconds; `py_compile` passed for the modified Python modules.
+- The first full focused attempt passed 372 and failed one profile route fixture because its dummy document service omitted `current_photo`. The fixture was corrected, and that route test passed individually (1 passed in 9.53 seconds). A final full focused rerun is recorded below after completion.
+- Migration 083 source checks now cover file ordering after 082, runner checksum algorithm agreement, category-code parity, and additive/non-destructive SQL. Actual apply, status/journal checksum inspection, schema/index inspection and rollback were not run: no approved disposable MariaDB target/credentials are configured. `migrate_db.py --help` confirms the guarded runner has no rollback option; this additive migration contains no destructive statements.
+- Adapter tests use an in-memory fake S3 client and cover put/get/replace/delete plus AES256 and provider-managed request modes. No configured private nonproduction bucket, endpoint or storage credentials are present; selected-provider compatibility and server-side encryption cannot be confirmed.
+- Authorization tests verify each explicit action grant and school-scoped direct-object lookup. No authenticated browser session, cross-tenant live DB data or real storage operation was available.
+- Browser acceptance at desktop and mobile sizes was not run because no browser automation package or browser command is available in this workspace.
+- No production DB, bucket, credentials, data, migration, merge or deployment was used.
+
+- Final focused regression command `python -m pytest tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider`: **374 passed in 127.69 seconds**.
