@@ -1450,3 +1450,9 @@ Result: **344 passed in 140.72 seconds** after removing mobile fixed-width table
 - Final combined focused rerun: **79 passed in 21.18 seconds** for `tests/test_students.py` plus the selected Student Profile, tab, uniform action, catalog error, and administrator shortcut route/render cases.
 
 - On the final rebased release branch, the focused Student/route regression command passed **79 tests in 23.98 seconds**.
+
+## 2026-12-20 - Student Directory ERP workspace correction
+
+- Command: `python -m pytest tests/test_students.py::test_student_directory_visual_layout_uses_scoped_full_width_erp_rules tests/test_blueprint_route_integration.py::test_student_directory_renders_pagination_and_full_filtered_print_link -q -p no:cacheprovider` ? **2 passed in 8.26 seconds**.
+- Command: `python -m pytest tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` ? **346 passed in 149.38 seconds**. Tests cover the scoped full-width main, versioned stylesheet URL, content-weighted columns, no-break action behavior, disclosure menu, both pagination bars, preserved filters, existing selection/print controls, and admin-only Data Quality visibility.
+- An isolated local Flask visual harness rendered the current `student_list.html` and `base.html` with sanitized synthetic rows and returned HTTP 200. This verifies template rendering only. Edge and Chrome headless screenshot runs failed at browser startup with access denied on the shared Windows `plugin_browser_pipe_Default_`; error-page captures were discarded. Mandatory viewport screenshots, computed layout checks, browser interaction, and print verification remain **NOT VERIFIED**.

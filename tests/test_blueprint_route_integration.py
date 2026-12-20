@@ -1519,6 +1519,12 @@ def test_student_directory_renders_pagination_and_full_filtered_print_link(clien
 
     assert response.status_code == 200
     assert b"Page 2 of 3" in response.data
+    assert response.data.count(b'aria-label="Student directory pages"') == 2
+    assert b'class="student-filter-grid student-filter-grid--primary"' in response.data
+    assert b'class="student-filter-grid student-filter-grid--secondary"' in response.data
+    assert b'id="admissionDateFrom"' in response.data and b'id="admissionDateTo"' in response.data
+    assert b'<col class="student-col-name">' in response.data
+    assert b'aria-label="More student directory actions"' in response.data
     assert b"Print Filtered List" in response.data
     assert b"Data Quality" in response.data
     assert b"Reset Filters" in response.data

@@ -23,90 +23,21 @@
         {% endif %}
     {% endif %}
 {%- endmacro %}
-<style>
-    /* Enterprise Grade Table Styles */
-    .table-responsive-container {
-        overflow: visible;
-        border: 1px solid #e2e8f0;
-        border-radius: 0.75rem;
-        background-color: #ffffff;
-    }
-
-    .sticky-header th {
-        position: sticky;
-        top: 0;
-        z-index: 20;
-        background-color: #f8fafc;
-        box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-    }
-
-    /* Print Stylesheet for Formal Administrative Reports */
-    @media print {
-        @page {
-            size: A4 landscape;
-            margin: 10mm;
-        }
-
-        body {
-            background-color: #ffffff !important;
-            color: #000000 !important;
-            font-family: Arial, Helvetica, sans-serif !important;
-            font-size: 9pt !important;
-        }
-
-        nav, header, footer, sidebar, .no-print, .print-hide, #bulkActionToolbar {
-            display: none !important;
-        }
-
-        .table-responsive-container {
-            max-height: none !important;
-            overflow: visible !important;
-            border: none !important;
-            box-shadow: none !important;
-            border-radius: 0 !important;
-        }
-
-        table {
-            width: 100% !important;
-            border-collapse: collapse !important;
-        }
-
-        th {
-            background-color: #f1f5f9 !important;
-            color: #000000 !important;
-            border: 1px solid #cbd5e1 !important;
-            padding: 6px 8px !important;
-            font-size: 8.5pt !important;
-        }
-
-        td {
-            border: 1px solid #cbd5e1 !important;
-            padding: 5px 8px !important;
-            font-size: 8pt !important;
-        }
-
-        .col-checkbox, .col-action {
-            display: none !important;
-        }
-
-        body.print-selected #studentsTable tbody tr.student-row:not(.print-selected) {
-            display: none !important;
-        }
-    }
-
-    .print-header {
-        display: none;
-    }
-
-    @media print {
-        .print-header {
-            display: block !important;
-            border-bottom: 2px solid #1e3a8a;
-            padding-bottom: 10px;
-            margin-bottom: 14px;
-        }
-    }
-</style>
+{% macro directory_pagination() -%}
+    {% if not print_all %}
+    <nav class="student-pagination print-hide" aria-label="Student directory pages">
+        <span>Page {{ page }} of {{ pages }} <span class="student-pagination__muted">({{ page_size }} per page)</span></span>
+        <div class="student-pagination__controls">
+            {% if page > 1 %}
+            <a class="student-btn student-btn--secondary student-btn--compact" href="{{ url_for('students.students_list', q=q or None, class_filter=selected_class or None, status=status_filter or None, gender=gender_filter or None, category=category_filter or None, route_id=selected_route_id or None, academic_year=academic_year_filter or None, start_date=start_date or None, end_date=end_date or None, page=page - 1) }}" aria-label="Previous page of students">Previous</a>
+            {% else %}<span class="student-btn student-btn--secondary student-btn--compact" aria-disabled="true">Previous</span>{% endif %}
+            {% if page < pages %}
+            <a class="student-btn student-btn--secondary student-btn--compact" href="{{ url_for('students.students_list', q=q or None, class_filter=selected_class or None, status=status_filter or None, gender=gender_filter or None, category=category_filter or None, route_id=selected_route_id or None, academic_year=academic_year_filter or None, start_date=start_date or None, end_date=end_date or None, page=page + 1) }}" aria-label="Next page of students">Next</a>
+            {% else %}<span class="student-btn student-btn--secondary student-btn--compact" aria-disabled="true">Next</span>{% endif %}
+        </div>
+    </nav>
+    {% endif %}
+{%- endmacro %}
 
 <div class="student-page">
     <!-- Header Section -->
@@ -115,54 +46,46 @@
             <h1 class="student-page-title"><i class="fas fa-user-graduate mr-2 text-blue-700" aria-hidden="true"></i>Student Directory</h1>
             <p class="student-page-description">Search, review, and manage enrolled students.</p>
         </div>
-        <div class="student-toolbar">
+        <div class="student-toolbar student-directory-toolbar">
             <a href="{{ url_for('students.admit_student') }}"
                class="student-btn student-btn--primary">
                <i class="fas fa-user-plus" aria-hidden="true"></i> Admit Student
             </a>
-            <a href="{{ url_for('students.admission_book') }}"
-               class="student-btn student-btn--secondary">
-               <i class="fas fa-book-open" aria-hidden="true"></i> Admission Book
-            </a>
-            <a href="{{ url_for('students.parents_list') }}"
-               class="student-btn student-btn--secondary">
-               <i class="fas fa-address-book" aria-hidden="true"></i> Parents &amp; Guardians
-            </a>
-            {% if session.get('is_admin', False) %}
-            <a href="{{ url_for('students.student_data_quality') }}"
-               class="student-btn student-btn--secondary">
-               <i class="fas fa-list-check" aria-hidden="true"></i> Data Quality
-            </a>
-            {% endif %}
-            <a href="{{ url_for('students.bulk_admit_students') }}"
-               class="student-btn student-btn--secondary">
-               <i class="fas fa-file-import" aria-hidden="true"></i> Bulk Import
-            </a>
-            <a href="{{ url_for('students.students_list', q=q or None, class_filter=selected_class or None, status=status_filter or None, gender=gender_filter or None, category=category_filter or None, route_id=selected_route_id or None, academic_year=academic_year_filter or None, start_date=start_date or None, end_date=end_date or None, print_all=1) }}"
-               class="student-btn student-btn--secondary">
-                <i class="fas fa-print" aria-hidden="true"></i> Print Filtered List
-            </a>
+            <details class="student-action-menu student-directory-actions">
+                <summary class="student-btn student-btn--secondary" aria-label="More student directory actions">
+                    More actions <i class="fas fa-chevron-down" aria-hidden="true"></i>
+                </summary>
+                <div class="student-action-menu__panel student-directory-actions__panel">
+                    <a class="student-action-menu__item" href="{{ url_for('students.admission_book') }}"><i class="fas fa-book-open" aria-hidden="true"></i> Admission Book</a>
+                    <a class="student-action-menu__item" href="{{ url_for('students.parents_list') }}"><i class="fas fa-address-book" aria-hidden="true"></i> Parents &amp; Guardians</a>
+                    {% if session.get('is_admin', False) %}
+                    <a class="student-action-menu__item" href="{{ url_for('students.student_data_quality') }}"><i class="fas fa-list-check" aria-hidden="true"></i> Data Quality</a>
+                    {% endif %}
+                    <a class="student-action-menu__item" href="{{ url_for('students.bulk_admit_students') }}"><i class="fas fa-file-import" aria-hidden="true"></i> Bulk Import</a>
+                    <a class="student-action-menu__item" href="{{ url_for('students.students_list', q=q or None, class_filter=selected_class or None, status=status_filter or None, gender=gender_filter or None, category=category_filter or None, route_id=selected_route_id or None, academic_year=academic_year_filter or None, start_date=start_date or None, end_date=end_date or None, print_all=1) }}"><i class="fas fa-print" aria-hidden="true"></i> Print Filtered List</a>
+                </div>
+            </details>
         </div>
     </div>
 
     <!-- Search & Quick Filters Toolbar -->
-    <div class="student-card print-hide mb-5">
-        <form method="GET" action="{{ url_for('students.students_list') }}" class="space-y-3">
-            <div class="student-card__body space-y-3">
-            <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+    <div class="student-card student-directory-filters print-hide mb-5">
+        <form method="GET" action="{{ url_for('students.students_list') }}" class="student-filter-form">
+            <div class="student-card__body">
+            <div class="student-filter-grid student-filter-grid--primary">
                 <!-- Text Search -->
-                <div class="md:col-span-5 relative">
-                    <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
+                <div class="student-filter-search">
+                    <div class="student-filter-search__icon" aria-hidden="true">
                         <i class="fas fa-search"></i>
                     </div>
                     <input type="text" name="q" id="searchInput" value="{{ q or '' }}"
                            placeholder="Search admission number, student, guardian, phone, or class..."
                            aria-label="Search students by admission number, name, guardian, phone, or class"
-                           class="student-control w-full pl-10 pr-4 bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:bg-white transition">
+                           class="student-control bg-gray-50 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:bg-white transition">
                 </div>
 
                 <!-- Class Filter -->
-                <div class="md:col-span-3">
+                <div>
                     <select name="class_filter" id="classFilter" aria-label="Filter by class or stream" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Classes / Streams</option>
                         {% if classes %}
@@ -175,7 +98,7 @@
                 </div>
 
                 <!-- Status Filter -->
-                <div class="md:col-span-2">
+                <div>
                     <select name="status" aria-label="Filter by student status" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Statuses</option>
                         <option value="Active" {% if status_filter == 'Active' %}selected{% endif %}>Active</option>
@@ -184,7 +107,7 @@
                 </div>
 
                 <!-- Transport Route Filter -->
-                <div class="md:col-span-2">
+                <div>
                     <select name="route_id" aria-label="Filter by transport route" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Routes</option>
                         {% if routes %}
@@ -196,16 +119,16 @@
                 </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center pt-3 border-t border-gray-100">
+            <div class="student-filter-grid student-filter-grid--secondary">
                 <!-- Admission Date Range -->
-                <div class="md:col-span-4 flex flex-col sm:flex-row sm:items-center gap-2">
-                    <span class="text-xs font-bold text-gray-500 uppercase whitespace-nowrap">Adm Date:</span>
-                    <input type="date" name="start_date" aria-label="Admission date from" value="{{ start_date or '' }}" class="student-control w-full bg-gray-50">
-                    <span class="text-xs text-gray-400">to</span>
-                    <input type="date" name="end_date" aria-label="Admission date to" value="{{ end_date or '' }}" class="student-control w-full bg-gray-50">
+                <div class="student-date-filter">
+                    <label for="admissionDateFrom">Adm Date</label>
+                    <input id="admissionDateFrom" type="date" name="start_date" aria-label="Admission date from" value="{{ start_date or '' }}" class="student-control bg-gray-50">
+                    <span aria-hidden="true">to</span>
+                    <input id="admissionDateTo" type="date" name="end_date" aria-label="Admission date to" value="{{ end_date or '' }}" class="student-control bg-gray-50">
                 </div>
 
-                <div class="md:col-span-2">
+                <div>
                     <select name="gender" aria-label="Filter by gender" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Genders</option>
                         <option value="M" {% if gender_filter == 'M' %}selected{% endif %}>Male</option>
@@ -213,7 +136,7 @@
                     </select>
                 </div>
 
-                <div class="md:col-span-2">
+                <div>
                     <select name="category" aria-label="Filter by student category" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">All Categories</option>
                         <option value="Day" {% if category_filter == 'Day' %}selected{% endif %}>Day Scholar</option>
@@ -222,7 +145,7 @@
                     </select>
                 </div>
 
-                <div class="md:col-span-2">
+                <div>
                     <select name="academic_year" aria-label="Filter by academic year placement" class="student-control w-full bg-gray-50 focus:ring-2 focus:ring-blue-500">
                         <option value="">Current Placement</option>
                         {% for academic_year in academic_year_options %}
@@ -233,9 +156,9 @@
                     </select>
                 </div>
 
-                <div class="md:col-span-2 flex flex-wrap justify-end gap-2">
+                <div class="student-filter-actions">
                     <button type="submit" class="student-btn student-btn--primary">
-                        Filter Results
+                        Apply Filters
                     </button>
                     {% if q or selected_class or status_filter or gender_filter or category_filter or selected_route_id or academic_year_filter or start_date or end_date %}
                     <a href="{{ url_for('students.students_list') }}" class="student-btn student-btn--secondary">
@@ -264,10 +187,17 @@
         </div>
     </div>
 
+    {{ directory_pagination() }}
+
     <!-- Interactive Table Container -->
     <div class="table-responsive-container student-table-wrap">
         <table class="w-full text-left border-collapse student-table" id="studentsTable">
             <caption class="sr-only">Student directory records</caption>
+            <colgroup>
+                <col class="student-col-select"><col class="student-col-admission"><col class="student-col-name">
+                <col class="student-col-gender"><col class="student-col-class"><col class="student-col-route">
+                <col class="student-col-date"><col class="student-col-status"><col class="student-col-actions">
+            </colgroup>
             <thead class="sticky-header">
                 <tr>
                     <th scope="col" class="col-checkbox w-10 px-4 py-3 text-center print-hide">
@@ -290,8 +220,8 @@
                         <input type="checkbox" value="{{ s.AdmNo }}" aria-label="Select {{ s.FName }} {{ s.SName or s.LName or '' }}" onchange="updateBulkToolbar()" class="student-select rounded border-gray-300 text-blue-600 focus:ring-blue-500 h-4 w-4">
                     </td>
                     <td data-label="Admission No" class="px-4 py-3.5 font-mono text-xs font-bold text-blue-700">#{{ s.AdmNo }}</td>
-                    <td data-label="Student Name" class="px-4 py-3.5">
-                        <a href="{{ url_for('students.student_profile', admno=s.AdmNo) }}" class="font-bold text-gray-900 hover:text-blue-600 hover:underline transition print:no-underline">
+                    <td data-label="Student Name" class="student-name-cell px-4 py-3.5">
+                        <a href="{{ url_for('students.student_profile', admno=s.AdmNo) }}" class="student-name-link font-bold text-gray-900 hover:text-blue-600 hover:underline transition print:no-underline">
                             {{ s.FName }} {% if s.MName %}{{ s.MName }} {% endif %}{{ s.LName or s.SName or '' }}
                         </a>
                     </td>
@@ -335,8 +265,8 @@
                             </span>
                         {% endif %}
                     </td>
-                    <td data-label="Actions" class="col-action px-4 py-3.5 text-right print-hide">
-                        <div class="inline-flex items-center space-x-2">
+                    <td data-label="Actions" class="col-action student-actions-cell px-4 py-3.5 text-right print-hide">
+                        <div class="student-row-actions">
                             <a href="{{ url_for('students.student_profile', admno=s.AdmNo) }}"
                                class="student-btn student-btn--secondary student-btn--compact">
                                 Profile
@@ -367,32 +297,12 @@
     </div>
 
     <!-- Table Footer / Count Bar -->
-    <div class="print-hide mt-3 px-4 py-2.5 bg-white border border-gray-200 rounded-xl text-xs text-gray-500 flex justify-between items-center shadow-sm">
-        <span>Showing <strong id="visibleCount" class="text-gray-900">{{ students|length }}</strong> of <strong class="text-gray-900">{{ total_students }}</strong> matching students</span>
+    <div class="student-result-summary print-hide">
+        <span>Showing <strong id="visibleCount">{{ students|length }}</strong> records on this page, from <strong>{{ total_students }}</strong> matching students</span>
         <span>Select records on this page to print only those students</span>
     </div>
 
-    {% if not print_all %}
-    <nav class="print-hide mt-3 flex flex-wrap items-center justify-between gap-3" aria-label="Student directory pages">
-        <span class="text-sm text-gray-600">Page {{ page }} of {{ pages }} <span class="text-gray-400">({{ page_size }} per page)</span></span>
-        <div class="flex items-center gap-2">
-            {% if page > 1 %}
-                <a class="student-btn student-btn--secondary student-btn--compact"
-                   href="{{ url_for('students.students_list', q=q or None, class_filter=selected_class or None, status=status_filter or None, gender=gender_filter or None, category=category_filter or None, route_id=selected_route_id or None, academic_year=academic_year_filter or None, start_date=start_date or None, end_date=end_date or None, page=page - 1) }}"
-                   aria-label="Previous page of students">Previous</a>
-            {% else %}
-                <span class="student-btn student-btn--secondary student-btn--compact opacity-50" aria-disabled="true">Previous</span>
-            {% endif %}
-            {% if page < pages %}
-                <a class="student-btn student-btn--secondary student-btn--compact"
-                   href="{{ url_for('students.students_list', q=q or None, class_filter=selected_class or None, status=status_filter or None, gender=gender_filter or None, category=category_filter or None, route_id=selected_route_id or None, academic_year=academic_year_filter or None, start_date=start_date or None, end_date=end_date or None, page=page + 1) }}"
-                   aria-label="Next page of students">Next</a>
-            {% else %}
-                <span class="student-btn student-btn--secondary student-btn--compact opacity-50" aria-disabled="true">Next</span>
-            {% endif %}
-        </div>
-    </nav>
-    {% endif %}
+    {{ directory_pagination() }}
 
     <!-- Floating Bulk Actions Toolbar -->
     <div id="bulkActionToolbar" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-5 py-3 z-50 hidden items-center space-x-4 border border-gray-700 rounded-xl shadow-lg" role="region" aria-label="Selected student actions">

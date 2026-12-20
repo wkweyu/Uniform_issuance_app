@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind.min.css') }}"/>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" onerror="console.error('Failed to load local Tailwind')"/>
     {% if request.blueprint == 'students' %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/student-erp.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/student-erp.css', v='student-directory-20261220-1') }}">
     {% endif %}
     <style>
         body { font-family: 'Inter', sans-serif; }
@@ -244,7 +244,7 @@
                     </div>
                 </div>
 
-                <nav class="border-t border-blue-700 py-1 hidden md:block">
+                <nav class="border-t border-blue-700 py-1 hidden md:block"{% if request.blueprint == 'students' %} aria-label="Primary navigation" tabindex="0"{% endif %}>
                     <div class="flex space-x-2 flex-wrap items-center">
                         {% if session.get('logged_in') %}
                             <a href="{{ url_for('index') }}" class="px-3 py-2 rounded-lg transition hover:bg-blue-700 {% if request.endpoint == 'index' %}nav-active bg-blue-900{% endif %}"><i class="fas fa-home"></i> Home</a>
@@ -285,7 +285,7 @@
             {% endif %}
         {% endwith %}
 
-        <main class="{% if is_school_login %}m-0 min-h-screen p-0{% else %}container mx-auto px-4 py-8{% endif %}">
+        <main class="{% if is_school_login %}m-0 min-h-screen p-0{% elif request.blueprint == 'students' %}student-module-main{% else %}container mx-auto px-4 py-8{% endif %}">
             {% block content %}{% endblock %}
         </main>
 

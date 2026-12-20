@@ -88,3 +88,10 @@ No representative staging database, confirmed restorable production backup, Rend
 - Uniform billing error is traced to an existing term/year relationship validation path. The likely failure condition is a missing or mismatched `uniform_term_dates.academic_year_id` value where that column exists; this remains a code-path hypothesis until checked against safe representative school data. No production query or write was made and no fee/inventory/term logic was changed.
 
 - The production school logo file shown as missing in the screenshot is not present in this checkout. The code saves uploads to the local static directory; whether the production service mounts persistent storage was not accessible. The visual fallback is implemented, but restoration of the configured logo asset is still pending.
+
+
+## Student Directory visual correction ? 2026-12-20
+
+- The correction is implemented and covered by template/route regression assertions, but target-viewport visual acceptance is incomplete. Both installed Chromium-based browsers failed to start in headless mode because Windows denied access to `plugin_browser_pipe_Default_`. No valid screenshots were produced or retained.
+- The local synthetic-data Flask harness returned HTTP 200 and serves the real base and Student Directory templates, but it is not authenticated production data or a production deployment. Current production CSS delivery/cache behavior was not observed.
+- No live Render deployment or production UI verification was performed.
