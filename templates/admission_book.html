@@ -42,15 +42,14 @@
     }
 
     .admission-table-scroll {
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
+        overflow: visible;
     }
 
-    /* Fixed layout + min-width: columns keep their proportions and the
-       scroll container handles overflow on smaller screens. */
+    /* Keep the full register table on desktop and print. On narrow screens
+       the shared Student ERP styles turn each row into a labeled record. */
     .admission-table {
         width: 100%;
-        min-width: 1120px;
+        min-width: 0;
         table-layout: fixed;
         border-collapse: collapse;
     }
@@ -110,55 +109,6 @@
     .admission-pagination input[type="number"] { width: 5rem; }
 
     .admission-print-header { display: none; }
-
-    @media screen and (max-width: 800px) {
-        .admission-table-container {
-            width: 100%;
-            max-width: 100%;
-            min-width: 0;
-            box-sizing: border-box;
-        }
-
-        .admission-table-scroll {
-            width: 100%;
-            max-width: 100%;
-            min-width: 0;
-            overflow-x: auto;
-            overscroll-behavior-inline: contain;
-            -webkit-overflow-scrolling: touch;
-        }
-
-        .student-module .admission-table {
-            display: table !important;
-            width: 1120px !important;
-            min-width: 1120px !important;
-            table-layout: fixed !important;
-        }
-
-        .student-module .admission-table thead { display: table-header-group !important; }
-        .student-module .admission-table tbody { display: table-row-group !important; }
-        .student-module .admission-table tbody tr,
-        .student-module .admission-table tbody tr.student-row {
-            display: table-row !important;
-            width: auto !important;
-            border: 0 !important;
-            padding: 0 !important;
-            box-shadow: none !important;
-        }
-
-        .student-module .admission-table th,
-        .student-module .admission-table td {
-            display: table-cell !important;
-            width: auto !important;
-            border-radius: 0 !important;
-            text-align: left !important;
-        }
-
-        .student-module .admission-table td::before {
-            content: none !important;
-            display: none !important;
-        }
-    }
 
     @media print {
         @page { size: A4 landscape; margin: 10mm; }
@@ -314,7 +264,7 @@
     </div>
 
     <div class="admission-table-container student-card">
-        <div class="admission-table-scroll" role="region" aria-label="Admission register table" tabindex="0">
+        <div class="admission-table-scroll">
             <table class="admission-table student-table w-full text-left border-collapse">
                 <caption class="sr-only">Official student admission register. {{ total_count }} record(s).</caption>
                 <colgroup>

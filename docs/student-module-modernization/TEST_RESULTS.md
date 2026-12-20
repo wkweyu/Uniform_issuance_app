@@ -1432,3 +1432,9 @@ Executed the current inline profile-tab script under Node with a synthetic DOM. 
 Command: `python -m pytest tests/test_blueprint_route_integration.py::test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_filters -q -p no:cacheprovider`
 
 Result: 1 passed. The rendered profile regression verifies the dedicated print sheet and print CSS, the active school branding in its heading, fee summary visibility for the authorized profile, and its absence when the Fees module grant is missing. This is route/render evidence; browser/PDF rendering remains pending.
+
+## Presentation-only mobile/workspace follow-up — 2026-12-20
+
+Command: `python -m pytest tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider`
+
+Result: **344 passed in 140.72 seconds** after removing mobile fixed-width table overrides from Admission Book and Parents Register and tightening the Student Profile identity/tab layout. The suite includes a regression assertion that the two register templates use the shared labeled mobile card rules and no longer set the 1120px/1050px minimum widths. Route/service/render tests passed. A real browser, computed-style inspection, target-size screenshots, physical print review, and deployed Render/CSS cache verification were unavailable; no visual browser result is claimed.

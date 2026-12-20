@@ -77,18 +77,18 @@ Admission-number review confirmed that the current repository schema retains a g
 
 ### Branch and deployment state
 
-The current local branch is `fix/student-profile-tabs` at `c9b11c7` and matches `origin/fix/student-profile-tabs`. PR #62 is open against `main`; it includes the Student Module implementation and migrations 081 and 082. The workspace also contains unrelated pre-existing modified and untracked files; these are excluded from PR #62 and must remain preserved. Render's live shell was reported on `main` at `09b7891`, and both new migration files were absent from that checkout. Production migration state, backup/restore verification, staging validation, authenticated acceptance checks, and live uniform accounting reconciliation remain unverified. Deployment is gated on CI diagnosis, migration readiness, outstanding acceptance checks, and explicit release approval.
+This paragraph was superseded by the release and audit notes below. At the 2026-12-20 repository check, local `fix/student-profile-tabs` was at `b463e92` and matched its remote branch; local `main` was 19 commits behind its remote-tracking ref. GitHub reports PR #62 merged at `7c749f0048e14f88e8a1c40299508826cadb7a3a`. No current Render revision could be verified from this workspace. Production migration state, backup/restore verification, staging validation, authenticated acceptance checks, and live uniform accounting reconciliation remain unverified.
 
 ## Release stabilization snapshot - 2026-12-20
 
 This dated snapshot is authoritative for branch and release facts and supersedes the earlier 2026-12-17 branch/deployment paragraph above. Earlier feature evidence remains useful but is not a current production acceptance result.
 
-- PR #62 is open and GitHub reports it mergeable. Its head is `c9b11c7f7608c28fd3c92d435ba0d40f815e9a99`; its three commits are `0175a80`, `9e20eca`, and `c9b11c7`.
+- GitHub reports PR #62 merged on 2026-12-20 at `7c749f0048e14f88e8a1c40299508826cadb7a3a`; the feature head is `b463e92e27543676742c9dd8aa5cc49bf5315003`. This local checkout's `main` is stale and no current Render revision was available to verify.
 - GitHub Actions execution is unavailable due to a confirmed billing restriction. The owner has deferred billing resolution; this is not treated as an application defect. The equivalent full local smoke workflow was not run because this workspace lacks MariaDB 10.11.18/Docker and an approved isolated test database. See the alternative validation record in `TEST_RESULTS.md`.
 - The focused local Student/Fees/Exam/route/migration/Inventory/Attendance suite passed **715 tests** on 2026-12-20 in 128.51 seconds.
 - Migrations 081 and 082 are additive `CREATE TABLE IF NOT EXISTS` statements for new InnoDB history tables, ordered after migration 080 and each other. They have local MariaDB 10.11.18 validation evidence, but no representative staging run or production application. The live Render checkout reported by the operator did not contain either migration file.
 - A verified production backup/restore, production schema inspection, permanent Render-to-EcoWebHosting connectivity mitigation, live financial reconciliation, and the authenticated browser/print/role acceptance checks remain unverified.
-- Recommendation: **NO-GO** for production migration, merge, or deploy until an approved full smoke validation and the migration, backup, database-connectivity, and critical acceptance gates are evidenced. This snapshot does not authorize those actions.
+- Historical recommendation at the time: **NO-GO** for production migration, merge, or deploy until an approved full smoke validation and the migration, backup, database-connectivity, and critical acceptance gates were evidenced. The PR was later merged; deployment and production schema acceptance are still not verified.
 
 Latest broad focused regression refresh (2026-12-17): **578 passed** across the Student route integration, Inventory isolation, and Student service test files. A follow-up profile/uniform/register subset passed **8 tests**. Exact-viewport synthetic Edge checks confirm 390px document width and keyboard scrolling for both registers after the Admission CSS correction. Authenticated role and live-data behavior, touch interaction, print, production migration, and accounting checks listed in `KNOWN_LIMITATIONS.md` remain outstanding; Phase 7 is active.
 
@@ -100,3 +100,13 @@ Student Directory follow-up: added malformed and reversed admission-date range h
 
 
 Latest template route audit: eleven Student, register, admission, promotion and uniform templates have no unresolved literal `url_for` endpoint names. Fixed the stock page, uniform submit, promotion navigation, and Student Edit discard links without changing public route paths. The route and inventory suites passed 508 tests after these fixes; browser checks, production migration rollout and live accounting verification remain pending.
+
+## Presentation audit and follow-up — 2026-12-20
+
+The presentation-only audit found that Student-scoped shared CSS is linked by `base.html` for Student blueprint requests and its classes are used by the active Directory, Profile, Admission Book and Parents Register templates. This is source evidence only; the deployed Render revision and actual computed styles remain unverified.
+
+Two register templates had mobile overrides that forced 1120px/1050px tables and bypassed the shared stacked-record layout. Those overrides and redundant horizontal-scroll wrappers were removed. Existing data labels, fields, links and print rules remain. The Profile identity card was compacted, and its desktop grid now gives the information workspace more width while stacking below 1024px. Permission-dependent tabs auto-fit; Profile data, routes, permissions and actions were not changed.
+
+The focused Student and blueprint route/render suite passed **344 tests** on 2026-12-20. This does not substitute for browser review. No Playwright, Selenium or accessible browser command was available in the local environment; target-size screenshots, computed styles, mobile overflow, current print output, and deployed asset verification remain incomplete. See the presentation requirement audit, impact matrix and preservation checklist for exact status.
+
+The following remain genuine capability gaps or gated checks rather than completed presentation items: student document management, transfer/withdrawal/graduation/clearance workflows, multi-guardian relationship roles, production migration readiness and live uniform/account reconciliation. These require backend/schema/business rules or production evidence and were not changed by the presentation-only task.

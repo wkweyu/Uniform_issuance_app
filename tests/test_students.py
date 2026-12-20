@@ -936,29 +936,43 @@ def test_student_mobile_card_layout_is_limited_to_screen_media():
     assert 'overflow-wrap: anywhere;' in shared_css
 
 
-def test_student_register_tables_have_bounded_keyboard_scroll_regions_on_mobile():
+def test_student_profile_identity_and_tab_layout_use_compact_shared_patterns():
+    repo_root = Path(__file__).resolve().parents[1]
+    shared_css = (repo_root / 'static' / 'css' / 'student-erp.css').read_text(encoding='utf-8')
+    profile_template = (repo_root / 'templates' / 'student_profile.html').read_text(encoding='utf-8')
+
+    assert 'grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));' in shared_css
+    assert 'grid-template-columns: minmax(17rem, 0.9fr) minmax(0, 2.1fr);' in shared_css
+    assert '@media screen and (max-width: 1023px)' in shared_css
+    assert 'class="student-profile-grid"' in profile_template
+    assert 'lg:col-span-1' not in profile_template
+    assert 'lg:col-span-2' not in profile_template
+    assert 'data-profile-tab="uniform"' in profile_template
+    assert 'h-12 bg-blue-800' in profile_template
+    assert 'w-16 h-16 bg-white' in profile_template
+    assert 'student-btn student-btn--danger w-full' in profile_template
+    assert 'student-btn student-btn--primary w-full' in profile_template
+
+
+def test_student_register_tables_stack_as_labeled_records_on_mobile():
     repo_root = Path(__file__).resolve().parents[1]
     shared_css = (repo_root / 'static' / 'css' / 'student-erp.css').read_text(encoding='utf-8')
     parents_template = (repo_root / 'templates' / 'parents_register.html').read_text(encoding='utf-8')
     admission_template = (repo_root / 'templates' / 'admission_book.html').read_text(encoding='utf-8')
 
-    for template, label in (
-        (parents_template, 'Parents and guardians register table'),
-        (admission_template, 'Admission register table'),
-    ):
-        assert 'role="region"' in template
-        assert f'aria-label="{label}"' in template
-        assert 'tabindex="0"' in template
-
     assert '.student-module .parents-table-scroll,' in shared_css
     assert '.student-module .admission-table-scroll {' in shared_css
-    assert '@media screen and (max-width: 800px)' in admission_template
-    assert '.student-module .admission-table {\n            display: table !important;' in admission_template
-    assert '.student-module .admission-table tbody tr.student-row {' in admission_template
-    assert 'display: table-row !important;' in admission_template
-    assert 'max-width: 100%;' in shared_css
-    assert 'overscroll-behavior-inline: contain;' in shared_css
-    assert 'outline: 3px solid var(--student-color-primary);' in shared_css
+    assert 'overflow: visible;' in shared_css
+    assert '.student-module .student-table tbody tr.student-row {' in shared_css
+    assert 'content: attr(data-label);' in shared_css
+    assert 'grid-template-columns: repeat(2, minmax(0, 1fr));' in shared_css
+    assert '<tr class="student-row">' in parents_template
+    assert 'data-label="Enrolled Children"' in parents_template
+    assert 'data-label="Admission Date"' in admission_template
+    assert 'data-label="Guardian Phone"' in admission_template
+    assert 'min-width: 1120px' not in admission_template
+    assert 'min-width: 1050px' not in parents_template
+    assert 'grid-column: 1 / -1;' in parents_template
 
 
 def test_parent_register_print_columns_use_content_weighted_widths():
