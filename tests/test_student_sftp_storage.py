@@ -2,6 +2,7 @@ import io
 import os
 import stat
 import sys
+import time
 import types
 
 import pytest
@@ -68,6 +69,7 @@ class FakeRemoteFile:
         if 'w' in self.mode or 'x' in self.mode:
             self.sftp.files[self.path] = self.buffer.getvalue()
             self.sftp.modes[self.path] = stat.S_IFREG | 0o600
+            self.sftp.mtimes[self.path] = time.time()
         return False
 
     def write(self, data):
@@ -75,6 +77,7 @@ class FakeRemoteFile:
             self.buffer.write(data[:2])
             self.sftp.files[self.path] = self.buffer.getvalue()
             self.sftp.modes[self.path] = stat.S_IFREG | 0o600
+            self.sftp.mtimes[self.path] = time.time()
             raise OSError('synthetic write failure')
         return self.buffer.write(data)
 
@@ -90,11 +93,15 @@ class FakeSFTP:
         self.dirs = {'/'}
         self.files = {}
         self.modes = {'/': stat.S_IFDIR | 0o700}
+        self.mtimes = {'/': time.time()}
         self.fail_write = fail_write
         self.closed = False
         self.renames = []
+        self.posix_renames = []
         self.channel = FakeChannel()
         self.removes = []
+        self.race_target_on_rename = None
+        self.commit_then_lose_rename_reply = False
 
     def _exists(self, path):
         return path in self.dirs or path in self.files or path in self.modes
@@ -102,11 +109,12 @@ class FakeSFTP:
     def lstat(self, path):
         if path not in self.modes:
             raise FileNotFoundError(path)
-        return types.SimpleNamespace(st_mode=self.modes[path])
+        return types.SimpleNamespace(st_mode=self.modes[path], st_mtime=self.mtimes.get(path, time.time()))
 
     def mkdir(self, path, mode=0o777):
         self.dirs.add(path)
         self.modes[path] = stat.S_IFDIR | mode
+        self.mtimes[path] = time.time()
 
     def chmod(self, path, mode):
         kind = stat.S_IFDIR if path in self.dirs else stat.S_IFREG
@@ -120,14 +128,42 @@ class FakeSFTP:
         return FakeRemoteFile(self, path, mode)
 
     def posix_rename(self, old, new):
+        self.posix_renames.append((old, new))
         self.renames.append(('posix', old, new))
         self.files[new] = self.files.pop(old)
         self.modes[new] = self.modes.pop(old)
 
     def rename(self, old, new):
         self.renames.append(('standard', old, new))
+        if self.race_target_on_rename is not None:
+            payload = self.race_target_on_rename
+            self.files[new] = payload
+            self.modes[new] = stat.S_IFREG | 0o600
+            self.mtimes[new] = time.time()
+            self.race_target_on_rename = None
+        if new in self.files or new in self.dirs:
+            raise FileExistsError(new)
         self.files[new] = self.files.pop(old)
         self.modes[new] = self.modes.pop(old)
+        self.mtimes[new] = self.mtimes.pop(old, time.time())
+        if self.commit_then_lose_rename_reply:
+            self.commit_then_lose_rename_reply = False
+            raise TimeoutError('rename reply lost after server commit')
+
+    def listdir_iter(self, path, read_aheads=50):
+        prefix = path.rstrip('/') + '/'
+        found = set()
+        for candidate, mode in self.modes.items():
+            if candidate.startswith(prefix):
+                tail = candidate[len(prefix):]
+                if tail and '/' not in tail:
+                    found.add(tail)
+        for name in sorted(found):
+            candidate = prefix + name
+            yield types.SimpleNamespace(
+                filename=name, st_mode=self.modes[candidate],
+                st_mtime=self.mtimes.get(candidate, time.time()),
+            )
 
     def remove(self, path):
         self.removes.append(path)
@@ -149,10 +185,14 @@ class FakeSSHClient:
         self.policy = None
         self.kwargs = None
         self.closed = False
+        self.host_keys = FakeHostKeys()
 
     def set_missing_host_key_policy(self, policy):
         self.policy = policy
         self.state['policies'].append(policy)
+
+    def get_host_keys(self):
+        return self.host_keys
 
     def connect(self, **kwargs):
         self.kwargs = kwargs
@@ -248,7 +288,7 @@ def test_sftp_upload_download_delete_use_private_modes_and_atomic_rename(monkeyp
     storage.put(KEY, b'private bytes', 'image/jpeg')
     assert state['sftp'].files[ROOT + '/' + KEY] == b'private bytes'
     assert state['sftp'].modes[ROOT + '/' + KEY] == stat.S_IFREG | 0o600
-    assert state['sftp'].renames[0][0] == 'posix'
+    assert state['sftp'].renames[0][0] == 'standard'
     assert not any(path.endswith('.tmp') for path in state['sftp'].files)
     assert storage.get(KEY) == b'private bytes'
     storage.delete(KEY)
@@ -319,13 +359,88 @@ def test_sftp_reports_temporary_cleanup_failure(monkeypatch):
         storage.put(KEY, b'partial payload', 'application/octet-stream')
 
 
-def test_sftp_uses_standard_rename_when_server_lacks_atomic_extension(monkeypatch):
+def test_sftp_uses_no_replace_standard_rename_not_posix_extension(monkeypatch):
     state = install_paramiko(monkeypatch)
-    state['sftp'].posix_rename = lambda *_: (_ for _ in ()).throw(NotImplementedError())
     storage = make_storage()
     seed_root(state['sftp'])
     storage.put(KEY, b'private bytes', 'application/octet-stream')
     assert state['sftp'].renames[0][0] == 'standard'
+    assert state['sftp'].posix_renames == []
+
+
+def test_sftp_existing_immutable_key_is_rejected_without_modification(monkeypatch):
+    state = install_paramiko(monkeypatch)
+    storage = make_storage()
+    seed_root(state['sftp'])
+    target = ROOT + '/' + KEY
+    state['sftp'].files[target] = b'original document'
+    state['sftp'].modes[target] = stat.S_IFREG | 0o600
+
+    with pytest.raises(PrivateStorageError, match='immutable SFTP object key already exists'):
+        storage.put(KEY, b'replacement bytes', 'application/octet-stream')
+
+    assert state['sftp'].files[target] == b'original document'
+    assert state['sftp'].renames == []
+
+
+def test_sftp_duplicate_key_race_preserves_existing_document(monkeypatch):
+    state = install_paramiko(monkeypatch)
+    storage = make_storage()
+    seed_root(state['sftp'])
+    target = ROOT + '/' + KEY
+    state['sftp'].race_target_on_rename = b'previous committed document'
+
+    with pytest.raises(PrivateStorageError, match='promotion result is uncertain'):
+        storage.put(KEY, b'new document bytes', 'application/octet-stream')
+
+    assert state['sftp'].files[target] == b'previous committed document'
+    assert len(state['sftp'].renames) == 1
+    assert state['sftp'].renames[0][0] == 'standard'
+    assert state['sftp'].removes == []
+
+
+def test_sftp_ambiguous_successful_rename_keeps_committed_object(monkeypatch):
+    state = install_paramiko(monkeypatch)
+    storage = make_storage()
+    seed_root(state['sftp'])
+    target = ROOT + '/' + KEY
+    state['sftp'].commit_then_lose_rename_reply = True
+
+    with pytest.raises(PrivateStorageError, match='promotion result is uncertain'):
+        storage.put(KEY, b'committed but reply lost', 'application/octet-stream')
+
+    assert state['sftp'].files[target] == b'committed but reply lost'
+    assert state['sftp'].removes == []
+
+
+def test_sftp_reconciles_only_old_adapter_temporary_files(monkeypatch):
+    state = install_paramiko(monkeypatch)
+    storage = make_storage()
+    seed_root(state['sftp'])
+    parent = ROOT + '/' + posix_key_parent(KEY)
+    current = ROOT
+    for part in posix_key_parent(KEY).split('/'):
+        current += '/' + part
+        state['sftp'].mkdir(current)
+    stale = parent + '/.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.stp-upload'
+    fresh = parent + '/.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.stp-upload'
+    committed = parent + '/student_photo'
+    state['sftp'].files[stale] = b'orphan temp'
+    state['sftp'].files[fresh] = b'active temp'
+    state['sftp'].files[committed] = b'valid document'
+    for candidate in (stale, fresh, committed):
+        state['sftp'].modes[candidate] = stat.S_IFREG | 0o600
+        state['sftp'].mtimes[candidate] = time.time()
+    state['sftp'].mtimes[stale] -= 2 * 86400
+
+    assert storage.reconcile_stale_uploads() == 1
+    assert stale not in state['sftp'].files
+    assert state['sftp'].files[fresh] == b'active temp'
+    assert state['sftp'].files[committed] == b'valid document'
+
+
+def posix_key_parent(key):
+    return '/'.join(key.split('/')[:-1])
 
 
 def test_storage_factory_selects_sftp_and_existing_backends_remain_available(monkeypatch):

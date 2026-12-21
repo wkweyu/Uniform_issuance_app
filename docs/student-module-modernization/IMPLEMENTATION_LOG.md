@@ -916,3 +916,11 @@ Final validation update: feature-branch commit `4f3211e` passed the full scoped 
 - Added Paramiko to the runtime requirements. No migration change was needed.
 - Application path checks reject traversal and symlink components, but they are not OS-level confinement and cannot eliminate remote TOCTOU races. Do not install the currently authorized account-wide hosting key on Render. Production use requires a dedicated restricted SFTP account/key, server-side confinement to the intended storage tree, and independently supplied known-hosts data.
 - No approved restricted staging SFTP credentials were available to this run; no real SFTP session or production file operation was attempted.
+
+
+## 2026-12-21 - SM2.1 SFTP immutable-object hardening
+
+- Removed the `posix_rename()` upload path. Paramiko documents that it overwrites an existing target; standard SFTP `rename()` is the no-replace operation. Existing-key prechecks provide an early error only; the server-side standard rename is the concurrency boundary, so a racing writer cannot replace a committed object on a conforming SFTP server.
+- On any error after standard rename is sent, the result is treated as ambiguous. The adapter does not remove either the temporary path or destination. This preserves any committed file after a lost reply. Temporary upload names now use a strict adapter-owned pattern.
+- Added operator-invoked `SFTPPrivateStorage.reconcile_stale_uploads()` with a minimum 24-hour age and a 1?1000 entry scan limit. It only removes regular files matching the temporary-name pattern and never deletes final object keys. Any suspected final-key orphan from an ambiguous rename must be compared with `student_documents.object_key` metadata before an operator considers cleanup.
+- Changed host-key registration to Paramiko's public `SSHClient.get_host_keys().add(...)` API. The passphrase-aware ED25519 loaders, SFTP exclusive-create mode `'x'`, strict `RejectPolicy`, and standard `rename()` semantics were checked against current Paramiko API documentation. Paramiko is not installed in this local environment, so no live library import or server handshake was possible.

@@ -7,6 +7,7 @@ import io
 import posixpath
 import re
 import stat
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -203,6 +204,7 @@ class SFTPPrivateStorage(PrivateFileStorage):
     """
 
     backend_name = 'sftp'
+    _TEMP_OBJECT_RE = re.compile(r'^\.[0-9a-f]{32}\.stp-upload$')
 
     def __init__(self, *, host: str, port: int, username: str, root: str,
                  private_key_file: str | None = None, private_key: str | None = None,
@@ -288,6 +290,8 @@ class SFTPPrivateStorage(PrivateFileStorage):
             raise PrivateStorageError('The SFTP known-hosts configuration does not contain the configured server.')
         if 'ssh-ed25519' not in known_keys:
             raise PrivateStorageError('The SFTP known-hosts configuration must pin an ED25519 server key.')
+        self._host_token = host_token
+        self._server_host_key = known_keys['ssh-ed25519']
 
     def _load_known_hosts_text(self, text: str) -> None:
         for line_number, line in enumerate(text.splitlines(), 1):
@@ -303,7 +307,9 @@ class SFTPPrivateStorage(PrivateFileStorage):
     @contextmanager
     def _connected(self):
         client = self._paramiko.SSHClient()
-        client._host_keys = self._host_keys
+        # Use Paramiko's public HostKeys accessor instead of reaching into the
+        # SSHClient's private implementation state.
+        client.get_host_keys().add(self._host_token, 'ssh-ed25519', self._server_host_key)
         client.set_missing_host_key_policy(self._paramiko.RejectPolicy())
         sftp = None
         try:
@@ -386,31 +392,30 @@ class SFTPPrivateStorage(PrivateFileStorage):
         del content_type  # Files are delivered through authenticated application routes.
         path = self._path(object_key)
         parent = posixpath.dirname(path)
-        temporary = posixpath.join(parent, f'.{posixpath.basename(path)}.{uuid.uuid4().hex}.tmp')
+        temporary = posixpath.join(parent, f'.{uuid.uuid4().hex}.stp-upload')
         temp_created = False
+        promotion_attempted = False
         try:
             with self._connected() as sftp:
                 self._ensure_parent(sftp, path)
-                self._check_existing_components(sftp, path, allow_missing=True)
+                if self._check_existing_components(sftp, path, allow_missing=True):
+                    raise PrivateStorageError('The immutable SFTP object key already exists.')
                 with sftp.file(temporary, 'x') as remote_file:
                     temp_created = True
                     remote_file.write(content)
                     remote_file.flush()
                 sftp.chmod(temporary, 0o600)
-                self._check_existing_components(sftp, path, allow_missing=True)
-                if hasattr(sftp, 'posix_rename'):
-                    try:
-                        sftp.posix_rename(temporary, path)
-                    except Exception:
-                        # SFTP v3 servers may lack the OpenSSH atomic-rename extension.
-                        # The standard rename remains the safe fallback; it must not
-                        # delete the old version first if the server refuses overwrite.
-                        sftp.rename(temporary, path)
-                else:
-                    sftp.rename(temporary, path)
+                # Standard SFTP RENAME is the server-side no-replace operation.
+                # Do not use posix_rename: its documented semantics overwrite an
+                # existing key, and a preceding lstat cannot close the race.
+                promotion_attempted = True
+                sftp.rename(temporary, path)
                 temp_created = False
         except Exception as exc:
-            if temp_created:
+            # Once RENAME was sent, a timeout/disconnect may mean the server
+            # committed it but its reply was lost. Never remove either path in
+            # that ambiguous state; stale temporary objects are reconciled later.
+            if temp_created and not promotion_attempted:
                 try:
                     with self._connected() as sftp:
                         sftp.remove(temporary)
@@ -420,7 +425,78 @@ class SFTPPrivateStorage(PrivateFileStorage):
                     ) from cleanup_exc
             if isinstance(exc, PrivateStorageError):
                 raise
+            if promotion_attempted:
+                raise PrivateStorageError(
+                    'SFTP object promotion result is uncertain; temporary-file reconciliation is required.'
+                ) from exc
             raise PrivateStorageError('Private SFTP storage write failed.') from exc
+
+    def reconcile_stale_uploads(self, *, min_age_seconds: int = 86400,
+                                max_entries: int = 500) -> int:
+        """Remove only old adapter-owned upload temporaries, never object keys.
+
+        This is an operator-invoked maintenance action. The one-day minimum age
+        keeps the cleanup window far beyond the bounded SFTP operation timeout.
+        Final-key orphans from an ambiguous rename must be compared with document
+        metadata separately; this method deliberately never removes final keys.
+        """
+        try:
+            age = int(min_age_seconds)
+            entry_limit = int(max_entries)
+        except (TypeError, ValueError):
+            raise PrivateStorageError('SFTP reconciliation limits are invalid.') from None
+        if age < 86400 or age > 30 * 86400 or not 1 <= entry_limit <= 1000:
+            raise PrivateStorageError('SFTP reconciliation limits are outside the safe range.')
+
+        removed = 0
+        inspected = 0
+        cutoff = time.time() - age
+        try:
+            with self._connected() as sftp:
+                self._check_existing_components(sftp, self.root)
+                if not stat.S_ISDIR(getattr(sftp.lstat(self.root), 'st_mode', 0)):
+                    raise PrivateStorageError('Configured SFTP storage root is not a directory.')
+                pending = [self.root]
+                while pending and inspected < entry_limit:
+                    directory = pending.pop()
+                    self._check_existing_components(sftp, directory)
+                    iterator = sftp.listdir_iter(directory, read_aheads=1)
+                    try:
+                        for attrs in iterator:
+                            inspected += 1
+                            if inspected > entry_limit:
+                                break
+                            name = getattr(attrs, 'filename', '')
+                            if (not name or name in {'.', '..'} or '/' in name or '\\' in name
+                                    or '\x00' in name):
+                                continue
+                            candidate = posixpath.join(directory, name)
+                            mode = getattr(attrs, 'st_mode', 0)
+                            if stat.S_ISLNK(mode):
+                                continue
+                            if stat.S_ISDIR(mode):
+                                pending.append(candidate)
+                                continue
+                            if (stat.S_ISREG(mode) and self._TEMP_OBJECT_RE.fullmatch(name)
+                                    and float(getattr(attrs, 'st_mtime', cutoff + age)) <= cutoff):
+                                # Re-stat immediately before removal and refuse links;
+                                # the age threshold also excludes active normal uploads.
+                                current = sftp.lstat(candidate)
+                                if (stat.S_ISREG(getattr(current, 'st_mode', 0))
+                                        and float(getattr(current, 'st_mtime', cutoff + age)) <= cutoff):
+                                    sftp.remove(candidate)
+                                    removed += 1
+                            if inspected >= entry_limit:
+                                break
+                    finally:
+                        close = getattr(iterator, 'close', None)
+                        if close:
+                            close()
+            return removed
+        except PrivateStorageError:
+            raise
+        except Exception as exc:
+            raise PrivateStorageError('SFTP temporary-file reconciliation failed.') from exc
 
     def get(self, object_key: str) -> bytes:
         path = self._path(object_key)
