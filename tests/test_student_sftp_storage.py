@@ -98,6 +98,7 @@ class FakeSFTP:
         self.closed = False
         self.renames = []
         self.posix_renames = []
+        self.open_modes = []
         self.channel = FakeChannel()
         self.removes = []
         self.race_target_on_rename = None
@@ -121,7 +122,8 @@ class FakeSFTP:
         self.modes[path] = kind | mode
 
     def file(self, path, mode):
-        if mode == 'x' and self._exists(path):
+        self.open_modes.append((path, mode))
+        if 'x' in mode and self._exists(path):
             raise FileExistsError(path)
         if mode == 'rb' and path not in self.files:
             raise FileNotFoundError(path)
@@ -289,6 +291,7 @@ def test_sftp_upload_download_delete_use_private_modes_and_atomic_rename(monkeyp
     assert state['sftp'].files[ROOT + '/' + KEY] == b'private bytes'
     assert state['sftp'].modes[ROOT + '/' + KEY] == stat.S_IFREG | 0o600
     assert state['sftp'].renames[0][0] == 'standard'
+    assert state['sftp'].open_modes[0][1] == 'wx'
     assert not any(path.endswith('.tmp') for path in state['sftp'].files)
     assert storage.get(KEY) == b'private bytes'
     storage.delete(KEY)
@@ -433,10 +436,13 @@ def test_sftp_reconciles_only_old_adapter_temporary_files(monkeypatch):
         state['sftp'].mtimes[candidate] = time.time()
     state['sftp'].mtimes[stale] -= 2 * 86400
 
-    assert storage.reconcile_stale_uploads() == 1
+    assert storage.reconcile_stale_uploads(directory=parent) == 1
     assert stale not in state['sftp'].files
     assert state['sftp'].files[fresh] == b'active temp'
     assert state['sftp'].files[committed] == b'valid document'
+
+    with pytest.raises(PrivateStorageError, match='beneath the configured root'):
+        storage.reconcile_stale_uploads(directory='/outside/root')
 
 
 def posix_key_parent(key):

@@ -400,7 +400,9 @@ class SFTPPrivateStorage(PrivateFileStorage):
                 self._ensure_parent(sftp, path)
                 if self._check_existing_components(sftp, path, allow_missing=True):
                     raise PrivateStorageError('The immutable SFTP object key already exists.')
-                with sftp.file(temporary, 'x') as remote_file:
+                # Paramiko maps `x` to CREATE|EXCL but not WRITE. `wx` adds
+                # WRITE while retaining the exclusive-create flag.
+                with sftp.file(temporary, 'wx') as remote_file:
                     temp_created = True
                     remote_file.write(content)
                     remote_file.flush()
@@ -432,7 +434,8 @@ class SFTPPrivateStorage(PrivateFileStorage):
             raise PrivateStorageError('Private SFTP storage write failed.') from exc
 
     def reconcile_stale_uploads(self, *, min_age_seconds: int = 86400,
-                                max_entries: int = 500) -> int:
+                                max_entries: int = 500,
+                                directory: str | None = None) -> int:
         """Remove only old adapter-owned upload temporaries, never object keys.
 
         This is an operator-invoked maintenance action. The one-day minimum age
@@ -448,15 +451,23 @@ class SFTPPrivateStorage(PrivateFileStorage):
         if age < 86400 or age > 30 * 86400 or not 1 <= entry_limit <= 1000:
             raise PrivateStorageError('SFTP reconciliation limits are outside the safe range.')
 
+        scan_root = self.root
+        if directory is not None:
+            scan_root = str(directory or '').rstrip('/')
+            root_prefix = self.root.rstrip('/')
+            if (not scan_root.startswith(root_prefix + '/') or '\\' in scan_root
+                    or '\x00' in scan_root or posixpath.normpath(scan_root) != scan_root):
+                raise PrivateStorageError('SFTP reconciliation directory must be beneath the configured root.')
+
         removed = 0
         inspected = 0
         cutoff = time.time() - age
         try:
             with self._connected() as sftp:
-                self._check_existing_components(sftp, self.root)
-                if not stat.S_ISDIR(getattr(sftp.lstat(self.root), 'st_mode', 0)):
-                    raise PrivateStorageError('Configured SFTP storage root is not a directory.')
-                pending = [self.root]
+                self._check_existing_components(sftp, scan_root)
+                if not stat.S_ISDIR(getattr(sftp.lstat(scan_root), 'st_mode', 0)):
+                    raise PrivateStorageError('SFTP reconciliation directory is not a directory.')
+                pending = [scan_root]
                 while pending and inspected < entry_limit:
                     directory = pending.pop()
                     self._check_existing_components(sftp, directory)

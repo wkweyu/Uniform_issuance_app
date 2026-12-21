@@ -1504,3 +1504,13 @@ After adding the staging marker regression cases, the final full scoped command 
 
 
 - Final post-hardening scoped regression rerun: `py -3.12 -m pytest tests/test_student_sftp_storage.py tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` ? **392 passed in 140.11 seconds**. This replaces the earlier 388-test result for the hardened commit.
+
+
+## 2026-12-21 - SM2.1 final Paramiko runtime validation
+
+- Installed the existing `paramiko>=3.5,<5` constraint in an isolated Python 3.12.10 venv. Actual installed version: **Paramiko 4.0.0**.
+- Generated disposable passphrase-protected ED25519 keys. Actual Paramiko file-based and inline loaders accepted the correct passphrase and rejected an incorrect one. Known-hosts parsing and `SSHClient.get_host_keys().add(...)` passed; adapter configuration rejected a wrong-host known_hosts entry.
+- Actual Paramiko mode-flag inspection showed `x` sets CREATE|EXCL without WRITE, while `wx` sets WRITE|CREATE|EXCL. Corrected the adapter to use `wx` for writable exclusive temporary-file creation.
+- A disposable localhost Paramiko SSH/SFTP server passed public-key authentication, pinned-host verification, upload/download integrity, duplicate-key rejection while preserving original bytes, deletion, and real handshake rejection for a mismatched host key. Windows local filesystem permission bits are not POSIX-equivalent; remote 0600/0700 checks remain for the restricted staging acceptance run.
+- Final scoped regression after all code changes: `py -3.12 -m pytest tests/test_student_sftp_storage.py tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` ? **392 passed in 140.74 seconds**. `py_compile` and `git diff --check` passed.
+- Added `scripts/student_sftp_staging_acceptance.py`, guarded to roots ending in `/staging`, using a unique synthetic school/student key. It checks authentication and host pinning, directory/file permissions, upload/download SHA256, duplicate preservation, stale temporary cleanup scoped to its unique directory, and deletion. It has not been run against DirectAdmin because restricted staging credentials are unavailable. No unrestricted account key, production credentials/data, migration, merge or deployment were used.
