@@ -1486,3 +1486,11 @@ After adding the staging marker regression cases, the final full scoped command 
 - No production DB, bucket, credentials, data, migration, merge or deployment was used.
 
 - Final focused regression command `python -m pytest tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider`: **374 passed in 127.69 seconds**.
+
+
+## 2026-12-21 - SM2.1 SFTP storage regression
+
+- `python -m py_compile core/private_file_storage.py blueprints/students/documents.py tests/test_student_sftp_storage.py`: passed.
+- Focused adapter tests: **14 passed** (most recent focused run before the full suite; the final full suite includes the same cases plus the missing-object delete case). Coverage includes config validation, key-passphrase forwarding, strict host-key rejection policy, known-host/key secret-file paths, root/path checks, school directory/file modes, temporary upload and rename, download/delete, symlink/traversal rejection, timeout wrapping, cleanup failure and backend metadata selection. Paramiko and the remote server were mocked; encrypted-key parsing and an actual SSH host-key handshake were not exercised.
+- Final scoped regression command: `python -m pytest tests/test_student_sftp_storage.py tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` ? **388 passed in 139.34 seconds** on Python 3.12. This includes existing local/S3 adapter, document consistency, permissions/tenant lookup, student and route coverage.
+- No restricted staging SFTP account/key or approved staging directory credential was available, so real application-level SFTP upload/download/replacement/delete with synthetic files remains unverified. The account-wide authorized key was not used. No Render variables or secret files, production storage, database schema/data, merge, or deployment were changed.
