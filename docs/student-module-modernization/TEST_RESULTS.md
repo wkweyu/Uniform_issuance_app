@@ -1486,3 +1486,13 @@ After adding the staging marker regression cases, the final full scoped command 
 - No production DB, bucket, credentials, data, migration, merge or deployment was used.
 
 - Final focused regression command `python -m pytest tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider`: **374 passed in 127.69 seconds**.
+
+
+## 2026-12-21 - SM2.1 MariaDB migration validation
+
+- The guarded migration runner targeted the approved local test schema `schoolmngt_migration_repair_202606_test` on MariaDB 10.11.18. Local approval settings matched the connection target; production mode remained disabled.
+- Pre-run journal: 083 was the only pending migration; 081 and 082 were applied. `python migrate_db.py` successfully applied and journaled migration 083. Post-run status: **95 applied, 0 pending or invalid**.
+- Direct information-schema inspection confirmed all five migration-083 tables use InnoDB and contain the expected primary, unique and secondary indexes. The migration seeded 14 document-category rows. The schema contained 9 student rows after execution; because a before snapshot was not captured, only the migration SQL's non-destructive nature can be asserted, not a measured before/after equality.
+- Rollback was not tested: the existing runner exposes no rollback operation, and manually dropping these tables would destroy document metadata. Migration 083 is additive and contains no student or financial data updates.
+- Existing focused regression evidence remains **374 passed in 127.69 seconds** (student document, migration-source, student and route suites). No code changed during this DB validation.
+- No real bucket was configured, so provider-specific encryption, upload/download/replacement/cleanup against S3 and authorization failures at the storage boundary remain unverified. Browser acceptance remains unverified because no usable authenticated browser runner is available. No production database, migration, bucket, merge or deploy was used.

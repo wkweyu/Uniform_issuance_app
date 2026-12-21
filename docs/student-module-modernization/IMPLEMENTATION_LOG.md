@@ -906,3 +906,13 @@ Final validation update: feature-branch commit `4f3211e` passed the full scoped 
 - Student Profile document workspace now distinguishes missing-table migration errors from storage and other database failures with safe actionable messages. Unexpected errors are no longer blanket-caught as if access were missing.
 - Added tests for migration ordering/checksum/category allowlist, all six document action grants, tenant/object scoping, PDF rejection and safe headers, S3 encryption-mode parameterization, cleanup failure and uncertain DB commit.
 - Live disposable MariaDB 10.11 execution/rollback, private bucket operations/provider confirmation and authenticated desktop/mobile browser acceptance remain blocked because this workspace has no explicitly identified disposable DB credentials, no S3 test configuration, and no usable browser automation. No production resource was contacted or changed.
+
+
+## 2026-12-21 - SM2.1 migration validation
+
+- Ran the existing guarded migration runner with explicit local-development approval against `schoolmngt_migration_repair_202606_test`, independently identified as MariaDB 10.11.18 on the approved loopback server. The configured host, port, user and schema matched the local-target approval values; production opt-in was not enabled.
+- Before execution, migration 083 was the sole pending migration and migrations 081/082 were applied. The runner applied and journaled `083_student_private_documents.sql` successfully.
+- After execution, all 95 migration entries report `APPLIED` with no pending, missing-file, unverified or checksum-drift states. All five document tables exist as InnoDB, with the primary, unique and secondary indexes declared by migration 083. Fourteen seeded category rows are present for the test schema.
+- Migration 083 only creates tables/indexes and inserts default categories with `INSERT IGNORE`; it does not update student, fee, attendance, uniform, academic or other existing operational rows. The test schema reported 9 student rows after migration. A before/after record-count snapshot was not taken, so no broader row-by-row preservation claim is made.
+- The migration framework has no rollback command. Rollback was not attempted because dropping the new tables would destroy document metadata; the safe operational reversal is to roll back application code while retaining additive schema. A disposable-schema teardown/recreate rollback test remains unverified.
+- No production target or credentials were used. A real S3-compatible bucket/provider configuration and authenticated desktop/mobile browser runner remain unavailable, so live storage, encryption-policy compatibility, upload/download failure cases and browser acceptance remain open.
