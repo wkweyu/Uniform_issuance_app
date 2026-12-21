@@ -1486,3 +1486,42 @@ After adding the staging marker regression cases, the final full scoped command 
 - No production DB, bucket, credentials, data, migration, merge or deployment was used.
 
 - Final focused regression command `python -m pytest tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider`: **374 passed in 127.69 seconds**.
+
+
+## 2026-12-21 - SM2.1 SFTP storage regression
+
+- `python -m py_compile core/private_file_storage.py blueprints/students/documents.py tests/test_student_sftp_storage.py`: passed.
+- Focused adapter tests: **14 passed** (most recent focused run before the full suite; the final full suite includes the same cases plus the missing-object delete case). Coverage includes config validation, key-passphrase forwarding, strict host-key rejection policy, known-host/key secret-file paths, root/path checks, school directory/file modes, temporary upload and rename, download/delete, symlink/traversal rejection, timeout wrapping, cleanup failure and backend metadata selection. Paramiko and the remote server were mocked; encrypted-key parsing and an actual SSH host-key handshake were not exercised.
+- Final scoped regression command: `python -m pytest tests/test_student_sftp_storage.py tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` ? **388 passed in 139.34 seconds** on Python 3.12. This includes existing local/S3 adapter, document consistency, permissions/tenant lookup, student and route coverage.
+- No restricted staging SFTP account/key or approved staging directory credential was available, so real application-level SFTP upload/download/replacement/delete with synthetic files remains unverified. The account-wide authorized key was not used. No Render variables or secret files, production storage, database schema/data, merge, or deployment were changed.
+
+
+## 2026-12-21 - SM2.1 SFTP immutable-object hardening
+
+- Focused adapter regression: `py -3.12 -m pytest tests/test_student_sftp_storage.py -q -p no:cacheprovider` ? **18 passed in 0.29 seconds**. Added direct duplicate-key preservation, concurrent destination creation, lost rename reply preservation, no-`posix_rename` assertion, and stale-temp reconciliation coverage.
+- Paramiko API review used its current official docs: `'x'` maps to exclusive create, standard `rename()` requires a missing destination, `posix_rename()` overwrites, encrypted private-key loaders accept a password, and `SSHClient.get_host_keys()` returns a mutable `HostKeys` object. The SFTP server remains mocked; Paramiko is not installed here, and no real encrypted key or SSH handshake was exercised.
+- The existing scoped regression evidence remains **388 passed in 139.34 seconds** from the prior implementation commit. The full scoped suite is being rerun after these corrections. No production credentials, files, database, migration, merge or deployment were accessed.
+
+
+- Final post-hardening scoped regression rerun: `py -3.12 -m pytest tests/test_student_sftp_storage.py tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` ? **392 passed in 140.11 seconds**. This replaces the earlier 388-test result for the hardened commit.
+
+
+## 2026-12-21 - SM2.1 final Paramiko runtime validation
+
+- Installed the existing `paramiko>=3.5,<5` constraint in an isolated Python 3.12.10 venv. Actual installed version: **Paramiko 4.0.0**.
+- Generated disposable passphrase-protected ED25519 keys. Actual Paramiko file-based and inline loaders accepted the correct passphrase and rejected an incorrect one. Known-hosts parsing and `SSHClient.get_host_keys().add(...)` passed; adapter configuration rejected a wrong-host known_hosts entry.
+- Actual Paramiko mode-flag inspection showed `x` sets CREATE|EXCL without WRITE, while `wx` sets WRITE|CREATE|EXCL. Corrected the adapter to use `wx` for writable exclusive temporary-file creation.
+- A disposable localhost Paramiko SSH/SFTP server passed public-key authentication, pinned-host verification, upload/download integrity, duplicate-key rejection while preserving original bytes, deletion, and real handshake rejection for a mismatched host key. Windows local filesystem permission bits are not POSIX-equivalent; remote 0600/0700 checks remain for the restricted staging acceptance run.
+- Final scoped regression after all code changes: `py -3.12 -m pytest tests/test_student_sftp_storage.py tests/test_student_documents.py tests/test_migration_083_student_private_documents.py tests/test_students.py tests/test_blueprint_route_integration.py -q -p no:cacheprovider` ? **392 passed in 140.74 seconds**. `py_compile` and `git diff --check` passed.
+- Added `scripts/student_sftp_staging_acceptance.py`, guarded to roots ending in `/staging`, using a unique synthetic school/student key. It checks authentication and host pinning, directory/file permissions, upload/download SHA256, duplicate preservation, stale temporary cleanup scoped to its unique directory, and deletion. It has not been run against DirectAdmin because restricted staging credentials are unavailable. No unrestricted account key, production credentials/data, migration, merge or deployment were used.
+
+
+## 2026-12-22 - SM2.1 disposable MariaDB migration and workflow validation
+
+- Reused only the local DB settings from the primary workspace `.env`; no password was printed, copied into a file, or committed. The runner was explicitly configured for `127.0.0.1:3306/skooltrack_sm21_validation_test`, account `uniform_test`, with the pre-existing local guard and identity pins intact. The connected identity was `DATABASE()=skooltrack_sm21_validation_test`, hostname `Teched-Vic`, server ID `1`, `READ_ONLY=0`, version **10.11.18-MariaDB**, principal `uniform_test@127.0.0.1`. No remote or production DB connection was made.
+- Executed the complete ordered migration chain through the existing guarded `migrate_db.py` runner. All **95/95** migration entries are `APPLIED`; migration `083_student_private_documents.sql` is `APPLIED`. The migration journal and checksum table each contain **95** rows. No migration file or checksum was changed.
+- Inspected the resulting schema: all five migration-083 tables exist (`student_document_categories`, `student_documents`, `student_document_events`, `student_document_permissions`, `student_document_permission_events`) with the expected primary, unique and lookup indexes from the migration. No foreign-key constraints are declared by migration 083. The disposable database contains 161 tables after the full chain.
+- Re-ran the complete guarded migration runner. It exited successfully, emitted no `Running migration:` statements, and the subsequent status again showed **95/95 APPLIED**, 083 `APPLIED`, with matching journal/checksum counts. This confirms completed migrations were not reapplied.
+- Synthetic MariaDB workflow validation passed: school-scoped category/permission data; DB-backed document grants allow/deny; local private-storage passport upload and metadata; photo replacement (version 1 `REPLACED`, version 2 `ACTIVE`); supporting-document replacement, verification and archival; expected audit events; SFTP backend metadata and stored-backend retrieval through an isolated in-memory test adapter; school-scoped list/get isolation; cross-school upload rollback and uploaded-object cleanup; storage failure did not create document metadata; and ambiguous commit rollback handling preserved storage until DB rollback was confirmed. All synthetic rows/files were cleaned; final `student_documents` and `student_document_events` counts are zero.
+- The scoped SM2.1 regression result remains **392 passed** (recorded above; not rerun during this database-validation turn). Real SFTP integration against the restricted DirectAdmin staging account remains unverified because restricted staging credentials are not yet available. The isolated Paramiko runtime evidence recorded above does not substitute for that external-account check.
+- Validation was confined to the disposable loopback database and synthetic data. No production migration, production data access, merge or deployment occurred.
