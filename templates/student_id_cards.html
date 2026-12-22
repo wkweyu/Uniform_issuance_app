@@ -4,7 +4,7 @@
 <div class="student-page max-w-7xl mx-auto px-4 py-5">
   <header class="flex flex-wrap items-end justify-between gap-4 mb-5">
     <div><p class="text-xs font-bold uppercase tracking-wider text-blue-700">Student Module</p><h1 class="text-2xl font-bold">Student ID Cards</h1><p class="text-sm text-slate-500">Find students, check photo readiness and manage issued cards.</p></div>
-    {% if 'card_configure' in card_permissions %}<a class="student-btn student-btn--secondary" href="{{ url_for('students.student_id_card_config') }}"><i class="fas fa-sliders mr-1"></i> Card design</a>{% endif %}
+    {% if 'card_configure' in card_permissions %}<div class="flex flex-wrap gap-2"><form method="post" action="{{ url_for('students.reconcile_expired_student_id_cards') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="limit" value="100"><button class="student-btn student-btn--secondary" type="submit">Reconcile up to 100 expired cards</button></form><a class="student-btn student-btn--secondary" href="{{ url_for('students.student_id_card_config') }}"><i class="fas fa-sliders mr-1"></i> Card design</a></div>{% endif %}
   </header>
   <form method="get" class="student-card p-4 mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" aria-label="Filter student cards">
     <label class="text-xs font-semibold">Search name or admission no.<input class="mt-1 w-full" type="search" name="q" value="{{ filters.get('q','') }}" placeholder="Search students"></label>

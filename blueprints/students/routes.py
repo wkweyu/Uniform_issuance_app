@@ -996,7 +996,6 @@ def student_id_cards_workspace():
     try:
         service = _student_id_card_service(connection)
         _require_student_id_card_permission(service, 'card_view')
-        service.expire_due_cards(actor_user_id=session['userNo'])
         facets = service.get_facets()
         students = service.get_workspace_students(
             search=request.args.get('q', ''), class_name=request.args.get('class_name', ''),
@@ -1049,7 +1048,6 @@ def student_id_card_preview(admno):
     try:
         service = _student_id_card_service(connection)
         _require_student_id_card_permission(service, 'card_view')
-        service.expire_due_cards(actor_user_id=session['userNo'])
         student_service = StudentService(connection, school_id=service.school_id)
         student = student_service.get_student_by_admno(admno)
         if not student:
@@ -1172,13 +1170,17 @@ def verify_student_id_card(card_token):
     try:
         service = _student_id_card_service(connection)
         _require_student_id_card_permission(service, 'card_verify')
-        service.expire_due_cards(actor_user_id=session['userNo'])
         card = service.find_by_token(card_token)
         if not card:
-            return render_template('student_id_card_verification.html', card=None,
-                                   verification_status='UNKNOWN')
-        return render_template('student_id_card_verification.html', card=card,
-                               verification_status=card['effective_status'])
+            response = make_response(render_template('student_id_card_verification.html', card=None,
+                                                     verification_status='UNKNOWN'))
+        else:
+            response = make_response(render_template('student_id_card_verification.html', card=card,
+                                                     verification_status=card['effective_status']))
+        response.headers.update({'Cache-Control': 'private, no-store, max-age=0',
+                                 'Pragma': 'no-cache', 'X-Content-Type-Options': 'nosniff',
+                                 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY'})
+        return response
     finally:
         connection.close()
 
@@ -1197,9 +1199,9 @@ def print_student_id_cards():
         if len(selected) > 100:
             flash('Select no more than 100 students for one print batch.', 'error')
             return redirect(url_for('students.student_id_cards_workspace'))
-        found = service.get_workspace_students(limit=200)
-        allowed_students = {str(row['AdmNo']): row for row in found if str(row['AdmNo']) in set(selected)}
-        if len(allowed_students) != len(selected):
+        try:
+            allowed_students = service.get_students_by_admnos(selected)
+        except StudentIDCardError:
             abort(404)
         config = service.get_config()
         branding = service.get_school_branding()
@@ -1231,8 +1233,11 @@ def print_student_id_cards():
             response = make_response(pdf)
             response.headers['Content-Type'] = 'application/pdf'
             response.headers['Content-Disposition'] = 'attachment; filename="student-id-cards.pdf"'
-            response.headers['Cache-Control'] = 'private, no-store'
+            response.headers['Cache-Control'] = 'private, no-store, max-age=0'
+            response.headers['Pragma'] = 'no-cache'
             response.headers['X-Content-Type-Options'] = 'nosniff'
+            response.headers['X-Download-Options'] = 'noopen'
+            response.headers['Referrer-Policy'] = 'no-referrer'
             return response
         return response
     finally:
@@ -1251,9 +1256,9 @@ def bulk_issue_student_id_cards():
         if not selected or len(selected) > 100:
             flash('Select between 1 and 100 students for bulk issuance.', 'error')
             return redirect(url_for('students.student_id_cards_workspace'))
-        rows = service.get_workspace_students(limit=200)
-        allowed = {str(row['AdmNo']) for row in rows}
-        if not set(selected).issubset(allowed):
+        try:
+            service.get_students_by_admnos(selected)
+        except StudentIDCardError:
             abort(404)
         for admno in selected:
             try:
@@ -1267,6 +1272,24 @@ def bulk_issue_student_id_cards():
             flash(f'Issued {len(successes)} student card(s).', 'success')
         if errors:
             flash('Some cards were not issued: ' + '; '.join(errors[:8]), 'error')
+        return redirect(url_for('students.student_id_cards_workspace'))
+    finally:
+        connection.close()
+
+
+@students_bp.route('/students/id-cards/reconcile-expired', methods=['POST'])
+@tenant_required
+def reconcile_expired_student_id_cards():
+    connection = get_db_connection()
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_configure')
+        try:
+            limit = int(request.form.get('limit', '100'))
+            count = service.expire_due_cards(actor_user_id=session['userNo'], limit=limit)
+            flash(f'Reconciled {count} expired student card(s).', 'success')
+        except (StudentIDCardError, ValueError) as exc:
+            flash(str(exc) or 'Enter a valid reconciliation limit.', 'error')
         return redirect(url_for('students.student_id_cards_workspace'))
     finally:
         connection.close()

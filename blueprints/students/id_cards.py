@@ -238,9 +238,14 @@ class StudentIDCardService:
                  f'Card {row["card_serial"]} reached its expiry date', ip_address),
             )
 
-    def expire_due_cards(self, *, actor_user_id=0, limit=500):
+    def expire_due_cards(self, *, actor_user_id=0, limit=100):
         """Materialize due expiry states and append matching audit events."""
-        limit = max(1, min(int(limit), 2000))
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            raise StudentIDCardError('Expiry reconciliation limit must be a whole number.') from None
+        if not 1 <= limit <= 500:
+            raise StudentIDCardError('Expiry reconciliation limit must be between 1 and 500.')
         try:
             with self.connection.cursor() as cursor:
                 cursor.execute(
@@ -305,20 +310,33 @@ class StudentIDCardService:
             raise
 
     def reprint(self, *, admno, card_id, actor_user_id, ip_address=None):
-        card = self.get_card(admno, card_id)
-        if not card:
-            raise StudentIDCardError('Card not found for the active school.')
-        if card['effective_status'] != 'ACTIVE':
-            raise StudentIDCardError('Only a currently active card can be reprinted.')
-        with self.connection.cursor() as cursor:
-            cursor.execute(
-                '''INSERT INTO student_id_card_events
-                   (school_id,card_id,admno,event_type,actor_user_id,details,ip_address)
-                   VALUES (%s,%s,%s,'REPRINTED',%s,'Existing card reprinted',%s)''',
-                (self.school_id, int(card_id), str(admno), int(actor_user_id), ip_address),
-            )
-        self.connection.commit()
-        return card
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    '''SELECT id, card_status, expires_at,
+                              CASE WHEN card_status='ACTIVE' AND expires_at IS NOT NULL
+                                         AND expires_at<CURRENT_DATE() THEN 'EXPIRED'
+                                   ELSE card_status END AS effective_status
+                       FROM student_id_cards
+                       WHERE id=%s AND school_id=%s AND admno=%s FOR UPDATE''',
+                    (int(card_id), self.school_id, str(admno)),
+                )
+                card = cursor.fetchone()
+                if not card:
+                    raise StudentIDCardError('Card not found for the active school.')
+                if card['effective_status'] != 'ACTIVE':
+                    raise StudentIDCardError('Only a currently active card can be reprinted.')
+                cursor.execute(
+                    '''INSERT INTO student_id_card_events
+                       (school_id,card_id,admno,event_type,actor_user_id,details,ip_address)
+                       VALUES (%s,%s,%s,'REPRINTED',%s,'Existing card reprinted',%s)''',
+                    (self.school_id, int(card_id), str(admno), int(actor_user_id), ip_address),
+                )
+            self.connection.commit()
+        except Exception:
+            self.connection.rollback()
+            raise
+        return self.get_card(admno, card_id)
 
     def get_card(self, admno, card_id):
         with self.connection.cursor() as cursor:
@@ -354,7 +372,6 @@ class StudentIDCardService:
         with self.connection.cursor() as cursor:
             cursor.execute(
                 '''SELECT c.id, c.admno, c.card_serial, c.card_status, c.issued_at, c.expires_at,
-                          c.revocation_reason,
                           CASE WHEN c.card_status='ACTIVE' AND c.expires_at IS NOT NULL
                                      AND c.expires_at < CURRENT_DATE() THEN 'EXPIRED'
                                ELSE c.card_status END AS effective_status,
@@ -425,6 +442,33 @@ class StudentIDCardService:
                 tuple(params + [max(1, min(int(limit), 200))]),
             )
             return cursor.fetchall()
+
+    def get_students_by_admnos(self, admnos):
+        """Fetch the exact submitted batch, scoped to this school."""
+        selected = [str(value).strip() for value in admnos]
+        if not selected or len(selected) > 100 or any(not value for value in selected):
+            raise StudentIDCardError('Select between 1 and 100 students for one operation.')
+        if len(set(selected)) != len(selected):
+            raise StudentIDCardError('The selected student list contains duplicates.')
+        placeholders = ','.join(['%s'] * len(selected))
+        with self.connection.cursor() as cursor:
+            cursor.execute(
+                f'''SELECT s.AdmNo, s.FName, s.MName, s.SName, s.Sex,
+                           COALESCE(NULLIF(TRIM(cl.display_name),''),cl.class_name) AS class_name,
+                           COALESCE(NULLIF(TRIM(cl.stream_code),''),NULLIF(TRIM(s.stream),'')) AS stream
+                    FROM studentinfo s
+                    LEFT JOIN class_allocation ca ON ca.id=(SELECT ca2.id FROM class_allocation ca2
+                        WHERE ca2.school_id=s.school_id AND ca2.student_id=s.AdmNo
+                        ORDER BY ca2.is_current DESC,ca2.allocation_date DESC,ca2.id DESC LIMIT 1)
+                    LEFT JOIN classes cl ON cl.classID=ca.class_id AND cl.school_id=s.school_id
+                    WHERE s.school_id=%s AND s.AdmNo IN ({placeholders})''',
+                tuple([self.school_id] + selected),
+            )
+            rows = cursor.fetchall()
+        by_admno = {str(row['AdmNo']): row for row in rows}
+        if len(by_admno) != len(selected):
+            raise StudentIDCardError('One or more selected students are not available for the active school.')
+        return by_admno
 
     def get_school_branding(self):
         with self.connection.cursor() as cursor:

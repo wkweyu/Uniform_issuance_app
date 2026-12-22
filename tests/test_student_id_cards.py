@@ -1,4 +1,6 @@
 import pytest
+import threading
+import time
 from flask import Flask, session
 from werkzeug.exceptions import Forbidden
 
@@ -85,6 +87,139 @@ def test_invalid_qr_tokens_are_rejected_without_database_lookup():
     service = StudentIDCardService(connection, 41)
     assert service.find_by_token('../../secret') is None
     assert connection.last_cursor.calls == []
+
+
+def test_exact_bulk_student_lookup_is_school_scoped_and_not_limited_to_workspace_page():
+    connection = FakeConnection()
+    service = StudentIDCardService(connection, 41)
+    connection.last_cursor.rows = [{'AdmNo': 901}, {'AdmNo': 1201}]
+    rows = service.get_students_by_admnos(['901', '1201'])
+    assert set(rows) == {'901', '1201'}
+    query, params = connection.last_cursor.calls[-1]
+    assert 'WHERE s.school_id=%s AND s.AdmNo IN (%s,%s)' in query
+    assert 'LIMIT 200' not in query
+    assert params == (41, '901', '1201')
+
+
+@pytest.mark.parametrize('admnos', [[], ['1'] * 101, ['1', '1'], ['']])
+def test_exact_bulk_student_lookup_rejects_invalid_selection(admnos):
+    connection = FakeConnection()
+    with pytest.raises(StudentIDCardError):
+        StudentIDCardService(connection, 41).get_students_by_admnos(admnos)
+    assert connection.last_cursor.calls == []
+
+
+def test_exact_bulk_student_lookup_rejects_missing_or_cross_school_rows():
+    connection = FakeConnection()
+    connection.last_cursor.rows = [{'AdmNo': 901}]
+    with pytest.raises(StudentIDCardError, match='not available for the active school'):
+        StudentIDCardService(connection, 41).get_students_by_admnos(['901', '902'])
+    assert connection.last_cursor.calls[-1][1] == (41, '901', '902')
+
+
+def test_expiry_reconciliation_is_explicitly_bounded():
+    service = StudentIDCardService(FakeConnection(), 41)
+    for limit in (0, 501, 'not-a-number'):
+        with pytest.raises(StudentIDCardError):
+            service.expire_due_cards(limit=limit)
+
+
+def test_reprint_checks_locked_card_and_records_event_in_same_transaction():
+    connection = FakeConnection()
+    service = StudentIDCardService(connection, 41)
+    connection.last_cursor.row = {'id': 9, 'effective_status': 'ACTIVE'}
+    card = service.reprint(admno='901', card_id=9, actor_user_id=7)
+    assert card['effective_status'] == 'ACTIVE'
+    assert 'FOR UPDATE' in connection.last_cursor.calls[0][0]
+    assert connection.last_cursor.calls[1][0].lstrip().startswith('INSERT INTO student_id_card_events')
+    assert connection.committed
+
+
+@pytest.mark.parametrize('status', ['REVOKED', 'REPLACED', 'EXPIRED'])
+def test_reprint_rejects_non_active_card_without_audit_event(status):
+    connection = FakeConnection()
+    service = StudentIDCardService(connection, 41)
+    connection.last_cursor.row = {'id': 9, 'effective_status': status}
+    with pytest.raises(StudentIDCardError, match='currently active'):
+        service.reprint(admno='901', card_id=9, actor_user_id=7)
+    assert len(connection.last_cursor.calls) == 1
+    assert connection.rolled_back
+
+
+def test_reprint_serializes_with_replacement_and_cannot_audit_stale_success():
+    class LockedCursor(FakeCursor):
+        def __init__(self, connection):
+            super().__init__()
+            self.connection = connection
+            self.row_for_fetch = None
+
+        def execute(self, sql, params=()):
+            super().execute(sql, params)
+            if 'FOR UPDATE' in sql:
+                self.connection.row_lock.acquire()
+                self.connection.lock_held = True
+                self.row_for_fetch = {'id': 9, 'effective_status': self.connection.status}
+            elif 'INSERT INTO student_id_card_events' in sql:
+                self.connection.reprint_events += 1
+            elif 'FROM student_id_cards' in sql:
+                self.row_for_fetch = {'id': 9, 'effective_status': self.connection.status}
+
+        def fetchone(self):
+            return self.row_for_fetch
+
+    class LockedConnection(FakeConnection):
+        def __init__(self):
+            super().__init__()
+            self.row_lock = threading.Lock()
+            self.lock_held = False
+            self.status = 'ACTIVE'
+            self.reprint_events = 0
+
+        def cursor(self):
+            return LockedCursor(self)
+
+        def commit(self):
+            self.committed = True
+            if self.lock_held:
+                self.lock_held = False
+                self.row_lock.release()
+
+        def rollback(self):
+            self.rolled_back = True
+            if self.lock_held:
+                self.lock_held = False
+                self.row_lock.release()
+
+    connection = LockedConnection()
+    replacement_holds_lock = threading.Event()
+    allow_replacement_commit = threading.Event()
+    result = []
+
+    def replace_card():
+        with connection.row_lock:
+            connection.status = 'REPLACED'
+            replacement_holds_lock.set()
+            assert allow_replacement_commit.wait(2)
+
+    def reprint_card():
+        try:
+            StudentIDCardService(connection, 41).reprint(admno='901', card_id=9, actor_user_id=7)
+        except StudentIDCardError as exc:
+            result.append(str(exc))
+
+    replacement = threading.Thread(target=replace_card)
+    replacement.start()
+    assert replacement_holds_lock.wait(2)
+    reprint = threading.Thread(target=reprint_card)
+    reprint.start()
+    time.sleep(0.05)
+    assert reprint.is_alive()
+    allow_replacement_commit.set()
+    replacement.join(2)
+    reprint.join(2)
+    assert not replacement.is_alive() and not reprint.is_alive()
+    assert result == ['Only a currently active card can be reprinted.']
+    assert connection.reprint_events == 0
 
 
 @pytest.mark.parametrize('permission', ID_CARD_PERMISSIONS)
