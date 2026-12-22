@@ -1,0 +1,62 @@
+{% extends 'base.html' %}
+{% block title %}Student ID Card{% endblock %}
+{% block content %}
+{% set records = card_records if card_records is defined else [{'student': student, 'card': card, 'config': config, 'branding': branding, 'logo_data': logo_data}] %}
+{% set landscape = config.orientation == 'landscape' %}
+<style>
+  .id-card-print-shell{max-width:1100px;margin:auto;padding:20px}
+  .id-card-grid{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  .id-card{box-sizing:border-box;width:{% if landscape %}85.6mm{% else %}53.98mm{% endif %};height:{% if landscape %}53.98mm{% else %}85.6mm{% endif %};overflow:hidden;position:relative;background:white;border:1px solid #cbd5e1;border-radius:3mm;color:#0f172a;font-family:Arial,sans-serif;display:flex;flex-direction:column;break-inside:avoid;page-break-inside:avoid}
+  .id-card__band{height:12mm;flex:none;background:{{ config.primary_color }};color:white;display:flex;align-items:center;gap:2mm;padding:1.5mm 3mm}
+  .id-card__logo{width:9mm;height:9mm;object-fit:contain;background:white;border-radius:1.5mm;padding:0.5mm}
+  .id-card__school{font-size:9pt;font-weight:700;line-height:1.1;max-width:60mm}
+  .id-card__body{display:flex;gap:2mm;padding:2.5mm 3mm;flex:1;min-height:0}
+  .id-card__photo{width:20mm;height:25mm;object-fit:cover;border:0.4mm solid #e2e8f0;border-radius:1.5mm;flex:none}
+  .id-card__placeholder{width:20mm;height:25mm;flex:none;background:#e2e8f0;color:#475569;display:grid;place-items:center;font-size:7pt;text-align:center;border-radius:1.5mm}
+  .id-card__fields{min-width:0;flex:1;display:flex;flex-direction:column;gap:1.2mm}
+  .id-card__name{font-size:9pt;font-weight:700;line-height:1.08;overflow-wrap:anywhere}
+  .id-card__meta{font-size:6.5pt;line-height:1.2;overflow-wrap:anywhere}
+  .id-card__serial{font-family:monospace;font-size:6pt;font-weight:700}
+  .id-card__qr{width:15mm;height:15mm;object-fit:contain;align-self:flex-end;flex:none}
+  .id-card__footer{min-height:7mm;box-sizing:border-box;background:{{ config.secondary_color }};color:white;padding:1.2mm 3mm;font-size:5.5pt;display:flex;align-items:center;justify-content:space-between;gap:2mm}
+  .id-card__status{font-size:5.5pt;text-transform:uppercase;font-weight:700}
+  .no-print{margin-bottom:16px}
+  @media print{
+    body{background:white!important}.id-card-print-shell{padding:0;max-width:none}.no-print{display:none!important}
+    {% if single_card %}@page{size:{% if landscape %}85.6mm 53.98mm{% else %}53.98mm 85.6mm{% endif %};margin:0}.id-card{border:0;border-radius:0}
+    {% else %}@page{size:A4 portrait;margin:8mm}.id-card-grid{display:grid;grid-template-columns:repeat({% if landscape %}2{% else %}3{% endif %},{% if landscape %}85.6mm{% else %}53.98mm{% endif %});gap:1mm;justify-content:center}.id-card{box-shadow:none}
+    {% endif %}
+  }
+</style>
+<div class="id-card-print-shell">
+  <div class="no-print flex flex-wrap justify-between items-center gap-2">
+    <div><h1 class="text-xl font-bold">{% if single_card %}Student ID card preview{% else %}Selected student cards{% endif %}</h1><p class="text-xs text-slate-500">Unissued cards remain previews until issuance is confirmed.</p></div>
+    <div class="flex gap-2"><button type="button" class="student-btn student-btn--primary" onclick="window.print()"><i class="fas fa-print mr-1"></i> Print</button><a class="student-btn student-btn--secondary" href="{{ url_for('students.student_id_cards_workspace') }}">Back to workspace</a></div>
+  </div>
+  <div class="id-card-grid">
+  {% for record in records %}
+    {% set s = record.student %}{% set c = record.card %}{% set b = record.branding %}
+    <article class="id-card" aria-label="ID card for {{ s.full_name }}">
+      <div class="id-card__band">{% if record.logo_data %}<img class="id-card__logo" src="{{ record.logo_data }}" alt="">{% endif %}<div class="id-card__school">{{ b.school_name or 'School' }}</div></div>
+      <div class="id-card__body">
+        {% if s.photo_data %}<img class="id-card__photo" src="{{ s.photo_data }}" alt="Student photograph">{% else %}<div class="id-card__placeholder">PHOTO<br>NOT<br>AVAILABLE</div>{% endif %}
+        <div class="id-card__fields"><div class="id-card__name">{{ s.full_name }}</div><div class="id-card__meta"><b>Admission:</b> {{ s.AdmNo }}</div><div class="id-card__meta"><b>Class:</b> {{ s.class_name or 'Unassigned' }}{% if s.stream %} Â· {{ s.stream }}{% endif %}</div><div class="id-card__meta"><b>Issued:</b> {{ c.issued_at.strftime('%d %b %Y') if c.issued_at and c.issued_at.strftime is defined else (c.issued_at or 'Preview') }}</div>{% if c.expires_at %}<div class="id-card__meta"><b>Expires:</b> {{ c.expires_at.strftime('%d %b %Y') if c.expires_at.strftime is defined else c.expires_at }}</div>{% endif %}<div class="id-card__serial">{{ c.card_serial or 'PREVIEW â€” NOT ISSUED' }}</div></div>
+        {% if c.qr_data %}<img class="id-card__qr" src="{{ c.qr_data }}" alt="Authenticated card verification QR code">{% endif %}
+      </div>
+      <div class="id-card__footer"><span>{{ c.effective_status|replace('_',' ')|title }}</span><span>{{ record.config.footer_text or b.phone or b.email or '' }}</span></div>
+    </article>
+  {% endfor %}
+  </div>
+  {% if single_card %}
+  <section class="no-print student-card mt-5 p-4">
+    {% if card.effective_status == 'PREVIEW' %}
+      <p class="text-sm text-amber-800 mb-3">Preview only. Issuance assigns a unique serial and verification token. An active passport photograph is required.</p>
+      {% if 'card_issue' in card_permissions and student.photo_data %}<form method="post" action="{{ url_for('students.issue_student_id_card', admno=student.AdmNo) }}" class="flex flex-wrap items-end gap-3"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="text-xs font-semibold">Expiry date (optional)<input class="block mt-1" type="date" name="expires_at"></label><button class="student-btn student-btn--primary">Issue card</button></form>{% elif 'card_issue' in card_permissions %}<p class="text-sm text-amber-800">An accessible passport photograph is required before issuance.</p>{% endif %}
+    {% else %}
+      <div class="mb-3"><strong>Card history</strong></div>
+      <div class="space-y-2">{% for item in student_id_cards or [] %}<div class="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs"><div><b>{{ item.card_serial }}</b> Â· {{ item.effective_status|title }} Â· Issued {{ item.issued_at }}{% if item.expires_at %} Â· expires {{ item.expires_at }}{% endif %}</div><div class="flex gap-2">{% if item.effective_status == 'ACTIVE' %}{% if 'card_generate' in card_permissions and student.photo_data %}<form method="post" action="{{ url_for('students.reprint_student_id_card',admno=student.AdmNo,card_id=item.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="student-btn student-btn--secondary student-btn--compact">Reprint</button></form>{% endif %}{% if 'card_replace' in card_permissions and student.photo_data %}<form method="post" action="{{ url_for('students.replace_student_id_card',admno=student.AdmNo,card_id=item.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="student-btn student-btn--secondary student-btn--compact">Replace</button></form>{% endif %}{% if 'card_revoke' in card_permissions %}<form method="post" action="{{ url_for('students.revoke_student_id_card',admno=student.AdmNo,card_id=item.id) }}" onsubmit="return confirm('Revoke this student ID card?')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="text-xs">Reason <input class="block mt-1" name="reason" maxlength="500" required></label><button class="student-btn student-btn--danger student-btn--compact">Revoke</button></form>{% endif %}{% endif %}</div></div>{% endfor %}</div>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

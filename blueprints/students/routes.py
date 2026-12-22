@@ -1,6 +1,6 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, g, jsonify, current_app, abort, send_file, make_response
 from core import tenancy
-from core.permissions import admin_required, login_required
+from core.permissions import admin_required, login_required, tenant_required
 from core.tenancy import require_current_school_id
 from blueprints.students.services import (
     StudentService,
@@ -22,8 +22,13 @@ from blueprints.students.documents import (
     DOCUMENT_PERMISSIONS, PHOTO_CATEGORY, StudentDocumentConsistencyError,
     StudentDocumentError, StudentDocumentService,
 )
+from blueprints.students.id_cards import (
+    ID_CARD_PERMISSIONS, StudentIDCardError, StudentIDCardService,
+)
 from core.private_file_storage import PrivateStorageError
 from pymysql.err import DatabaseError, ProgrammingError
+from pathlib import Path
+import base64
 
 students_bp = Blueprint('students', __name__)
 
@@ -61,6 +66,97 @@ def _require_student_document_permission(service, permission):
         abort(403)
     if permission not in service.permissions_for_user(user_id):
         abort(403)
+
+
+def _student_id_card_service(connection, school_id=None):
+    return StudentIDCardService(connection, school_id or require_current_school_id())
+
+
+def _require_student_id_card_permission(service, permission):
+    if permission not in ID_CARD_PERMISSIONS:
+        abort(403)
+    if session.get('is_super_admin', False) or session.get('is_admin', False):
+        return
+    user_id = session.get('userNo')
+    if not user_id or not _student_profile_has_module_access('students', service.school_id):
+        abort(403)
+    if permission not in service.permissions_for_user(user_id):
+        abort(403)
+
+
+def _id_card_photo_data(admno, school_id):
+    connection = get_db_connection()
+    try:
+        service = _student_document_service(connection, school_id)
+        photo = service.current_photo(admno)
+        if not photo:
+            return None
+        content = service.get_document_bytes(admno=admno, document_id=photo['id'])
+        return f"data:{photo['content_type']};base64," + base64.b64encode(content).decode('ascii')
+    finally:
+        connection.close()
+
+
+def _require_id_card_photo_available(admno, school_id):
+    if not _id_card_photo_data(admno, school_id):
+        raise StudentIDCardError('An accessible active passport photograph is required before issuing a card.')
+
+
+def _id_card_qr_data(token):
+    if not token:
+        return None
+    import qrcode
+    from qrcode.image.svg import SvgPathImage
+    target = url_for('students.verify_student_id_card', card_token=token, _external=True)
+    output = io.BytesIO()
+    qrcode.make(target, image_factory=SvgPathImage, box_size=4, border=2).save(output)
+    return 'data:image/svg+xml;base64,' + base64.b64encode(output.getvalue()).decode('ascii')
+
+
+def _id_card_logo_data(logo_path):
+    if not logo_path:
+        return None
+    from werkzeug.utils import safe_join
+    safe_path = safe_join(current_app.static_folder, str(logo_path))
+    if not safe_path:
+        return None
+    try:
+        resolved = Path(safe_path).resolve(strict=True)
+        static_root = Path(current_app.static_folder).resolve(strict=True)
+        if not resolved.is_relative_to(static_root) or not resolved.is_file() or resolved.stat().st_size > 2_000_000:
+            return None
+        suffix = resolved.suffix.lower()
+        mime = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}.get(suffix)
+        if not mime:
+            return None
+        return f'data:{mime};base64,' + base64.b64encode(resolved.read_bytes()).decode('ascii')
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _id_card_render_record(student, config, branding, card=None, *, photo_data=None):
+    if isinstance(student.get('AdmNo'), bytes):
+        student['AdmNo'] = student['AdmNo'].decode('utf-8', 'replace')
+    student['full_name'] = ' '.join(
+        str(student.get(key) or '').strip() for key in ('FName', 'MName', 'SName')
+        if str(student.get(key) or '').strip()
+    )
+    card = dict(card or {})
+    card['effective_status'] = card.get('effective_status') or card.get('card_status') or 'PREVIEW'
+    card['qr_data'] = _id_card_qr_data(card.get('card_token'))
+    student['photo_data'] = photo_data
+    return {'student': student, 'card': card, 'config': config, 'branding': branding,
+            'logo_data': _id_card_logo_data(branding.get('logo'))}
+
+
+def _private_id_card_html(template, **context):
+    """Return printable identity data without allowing shared/browser caching."""
+    response = make_response(render_template(template, **context))
+    response.headers['Cache-Control'] = 'private, no-store, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
 
 
 def _private_response(payload, content_type, *, download_name=None, inline=False):
@@ -460,6 +556,9 @@ def edit_student(admno):
 def students_list():
     connection = get_db_connection()
     service = StudentService(connection)
+    can_access_id_cards = bool(session.get('is_admin') or session.get('is_super_admin'))
+    if not can_access_id_cards and session.get('userNo') and _student_profile_has_module_access('students', service.school_id):
+        can_access_id_cards = 'card_view' in _student_id_card_service(connection, service.school_id).permissions_for_user(session['userNo'])
     term_cur, year_cur = get_current_term_and_year()
     q = request.args.get('q', '').strip()
     class_filter = request.args.get('class_filter', '').strip()
@@ -537,6 +636,7 @@ def students_list():
         page_size=directory_result['per_page'] or 50,
         print_all=print_all,
         display_student_status=display_student_status,
+        can_access_id_cards=can_access_id_cards,
     )
 
 @students_bp.route('/students/data-quality')
@@ -889,6 +989,289 @@ def archive_student_document(admno, document_id):
     return redirect(url_for('students.student_profile', admno=admno, profile_tab='documents'))
 
 
+@students_bp.route('/students/id-cards', methods=['GET'])
+@tenant_required
+def student_id_cards_workspace():
+    connection = get_db_connection()
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_view')
+        service.expire_due_cards(actor_user_id=session['userNo'])
+        facets = service.get_facets()
+        students = service.get_workspace_students(
+            search=request.args.get('q', ''), class_name=request.args.get('class_name', ''),
+            stream=request.args.get('stream', ''), card_status=request.args.get('card_status', ''),
+        )
+        config = service.get_config()
+        branding = service.get_school_branding()
+        permissions = set(ID_CARD_PERMISSIONS) if (session.get('is_admin') or session.get('is_super_admin')) else service.permissions_for_user(session.get('userNo'))
+        return render_template('student_id_cards.html', students=students, facets=facets,
+                               config=config, branding=branding,
+                               card_permissions=permissions, filters=request.args)
+    finally:
+        connection.close()
+
+
+@students_bp.route('/students/id-cards/config', methods=['GET', 'POST'])
+@tenant_required
+def student_id_card_config():
+    connection = get_db_connection()
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_configure')
+        if request.method == 'POST':
+            try:
+                config = service.save_config(
+                    primary_color=request.form.get('primary_color'),
+                    secondary_color=request.form.get('secondary_color'),
+                    orientation=request.form.get('orientation'),
+                    expiry_months=request.form.get('expiry_months'),
+                    footer_text=request.form.get('footer_text'),
+                    actor_user_id=session['userNo'],
+                )
+                flash('Student ID card design settings saved.', 'success')
+                return redirect(url_for('students.student_id_card_config'))
+            except StudentIDCardError as exc:
+                flash(str(exc), 'error')
+                config = service.get_config()
+        else:
+            config = service.get_config()
+        branding = service.get_school_branding()
+        return render_template('student_id_card_config.html', config=config, branding=branding)
+    finally:
+        connection.close()
+
+
+@students_bp.route('/students/id-cards/<admno>/preview', methods=['GET'])
+@tenant_required
+def student_id_card_preview(admno):
+    connection = get_db_connection()
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_view')
+        service.expire_due_cards(actor_user_id=session['userNo'])
+        student_service = StudentService(connection, school_id=service.school_id)
+        student = student_service.get_student_by_admno(admno)
+        if not student:
+            abort(404)
+        student.update(student_service.get_student_class_info(admno) or {})
+        cards = service.list_student_cards(admno)
+        active_card_summary = next((card for card in cards if card['effective_status'] == 'ACTIVE'), None)
+        active_card = (service.get_card(admno, active_card_summary['id'])
+                       if active_card_summary else None)
+        try:
+            photo_data = _id_card_photo_data(admno, service.school_id)
+        except PrivateStorageError:
+            flash('The private student photograph could not be loaded.', 'error')
+            photo_data = None
+        context = _id_card_render_record(student, service.get_config(), service.get_school_branding(),
+                                         active_card, photo_data=photo_data)
+        permissions = set(ID_CARD_PERMISSIONS) if (session.get('is_admin') or session.get('is_super_admin')) else service.permissions_for_user(session['userNo'])
+        context.update({'single_card': True, 'card_permissions': permissions, 'student_id_cards': cards})
+        return _private_id_card_html('student_id_card_print.html', **context)
+    finally:
+        connection.close()
+
+
+@students_bp.route('/students/id-cards/<admno>/issue', methods=['POST'])
+@tenant_required
+def issue_student_id_card(admno):
+    connection = get_db_connection()
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_issue')
+        _require_id_card_photo_available(admno, service.school_id)
+        card = service.issue(admno=admno, actor_user_id=session['userNo'],
+                             expires_at=request.form.get('expires_at'), ip_address=request.remote_addr)
+        flash(f"Card {card['card_serial']} issued.", 'success')
+        return redirect(url_for('students.student_id_card_preview', admno=admno))
+    except (StudentIDCardError, PrivateStorageError) as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('students.student_id_card_preview', admno=admno))
+    finally:
+        connection.close()
+
+
+@students_bp.route('/students/id-cards/<admno>/<int:card_id>/replace', methods=['POST'])
+@tenant_required
+def replace_student_id_card(admno, card_id):
+    connection = get_db_connection()
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_replace')
+        _require_id_card_photo_available(admno, service.school_id)
+        card = service.issue(admno=admno, actor_user_id=session['userNo'],
+                             expires_at=request.form.get('expires_at'), replace_card_id=card_id,
+                             ip_address=request.remote_addr)
+        flash(f"Card replaced. New card {card['card_serial']} is active.", 'success')
+    except (StudentIDCardError, PrivateStorageError) as exc:
+        flash(str(exc), 'error')
+    finally:
+        connection.close()
+    return redirect(url_for('students.student_id_card_preview', admno=admno))
+
+
+@students_bp.route('/students/id-cards/<admno>/<int:card_id>/revoke', methods=['POST'])
+@tenant_required
+def revoke_student_id_card(admno, card_id):
+    connection = get_db_connection()
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_revoke')
+        service.revoke(admno=admno, card_id=card_id, actor_user_id=session['userNo'],
+                       reason=request.form.get('reason'), ip_address=request.remote_addr)
+        flash('Student card revoked.', 'success')
+    except StudentIDCardError as exc:
+        flash(str(exc), 'error')
+    finally:
+        connection.close()
+    return redirect(url_for('students.student_id_card_preview', admno=admno))
+
+
+@students_bp.route('/students/id-cards/<admno>/<int:card_id>/reprint', methods=['POST'])
+@tenant_required
+def reprint_student_id_card(admno, card_id):
+    connection = get_db_connection()
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_generate')
+        card = service.get_card(admno, card_id)
+        if not card:
+            raise StudentIDCardError('Card not found for the active school.')
+        if card['effective_status'] != 'ACTIVE':
+            raise StudentIDCardError('Only a currently active card can be reprinted.')
+        student_service = StudentService(connection, school_id=service.school_id)
+        student = student_service.get_student_by_admno(admno)
+        if not student:
+            abort(404)
+        student.update(student_service.get_student_class_info(admno) or {})
+        photo_data = _id_card_photo_data(admno, service.school_id)
+        if not photo_data:
+            raise StudentIDCardError('The active passport photograph is unavailable; this card was not reprinted.')
+        context = _id_card_render_record(student, service.get_config(), service.get_school_branding(),
+                                         card, photo_data=photo_data)
+        permissions = set(ID_CARD_PERMISSIONS) if (session.get('is_admin') or session.get('is_super_admin')) else service.permissions_for_user(session['userNo'])
+        context.update({'single_card': True, 'card_permissions': permissions,
+                        'student_id_cards': service.list_student_cards(admno)})
+        response = _private_id_card_html('student_id_card_print.html', **context)
+        service.reprint(admno=admno, card_id=card_id, actor_user_id=session['userNo'],
+                        ip_address=request.remote_addr)
+        flash('Existing card reprinted; card serial and identity are unchanged.', 'success')
+        return response
+    except (StudentIDCardError, PrivateStorageError) as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('students.student_id_card_preview', admno=admno))
+    finally:
+        connection.close()
+
+
+@students_bp.route('/students/id-cards/verify/<card_token>', methods=['GET'])
+@tenant_required
+def verify_student_id_card(card_token):
+    connection = get_db_connection()
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_verify')
+        service.expire_due_cards(actor_user_id=session['userNo'])
+        card = service.find_by_token(card_token)
+        if not card:
+            return render_template('student_id_card_verification.html', card=None,
+                                   verification_status='UNKNOWN')
+        return render_template('student_id_card_verification.html', card=card,
+                               verification_status=card['effective_status'])
+    finally:
+        connection.close()
+
+
+@students_bp.route('/students/id-cards/print', methods=['POST'])
+@tenant_required
+def print_student_id_cards():
+    connection = get_db_connection()
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_generate')
+        selected = list(dict.fromkeys(str(value).strip() for value in request.form.getlist('admno') if str(value).strip()))
+        if not selected:
+            flash('Select at least one student.', 'error')
+            return redirect(url_for('students.student_id_cards_workspace'))
+        if len(selected) > 100:
+            flash('Select no more than 100 students for one print batch.', 'error')
+            return redirect(url_for('students.student_id_cards_workspace'))
+        found = service.get_workspace_students(limit=200)
+        allowed_students = {str(row['AdmNo']): row for row in found if str(row['AdmNo']) in set(selected)}
+        if len(allowed_students) != len(selected):
+            abort(404)
+        config = service.get_config()
+        branding = service.get_school_branding()
+        records = []
+        for admno in selected:
+            student = allowed_students[admno]
+            card_summary = next((item for item in service.list_student_cards(admno)
+                                 if item['effective_status'] == 'ACTIVE'), None)
+            card = service.get_card(admno, card_summary['id']) if card_summary else None
+            try:
+                photo_data = _id_card_photo_data(admno, service.school_id)
+            except PrivateStorageError:
+                if card:
+                    flash('A private student photograph could not be loaded; issued cards were not printed.', 'error')
+                    return redirect(url_for('students.student_id_cards_workspace'))
+                photo_data = None
+            if card and not photo_data:
+                flash('An issued card has no accessible passport photograph; the batch was not printed.', 'error')
+                return redirect(url_for('students.student_id_cards_workspace'))
+            records.append(_id_card_render_record(student, config, branding, card, photo_data=photo_data))
+        response = _private_id_card_html('student_id_card_print.html', card_records=records,
+                                         config=config, branding=branding,
+                                         logo_data=_id_card_logo_data(branding.get('logo')),
+                                         single_card=False, card_permissions=set())
+        html = response.get_data(as_text=True)
+        if request.form.get('format') == 'pdf':
+            from weasyprint import HTML
+            pdf = HTML(string=html, base_url=current_app.root_path).write_pdf()
+            response = make_response(pdf)
+            response.headers['Content-Type'] = 'application/pdf'
+            response.headers['Content-Disposition'] = 'attachment; filename="student-id-cards.pdf"'
+            response.headers['Cache-Control'] = 'private, no-store'
+            response.headers['X-Content-Type-Options'] = 'nosniff'
+            return response
+        return response
+    finally:
+        connection.close()
+
+
+@students_bp.route('/students/id-cards/bulk-issue', methods=['POST'])
+@tenant_required
+def bulk_issue_student_id_cards():
+    connection = get_db_connection()
+    successes, errors = [], []
+    try:
+        service = _student_id_card_service(connection)
+        _require_student_id_card_permission(service, 'card_bulk')
+        selected = list(dict.fromkeys(str(value).strip() for value in request.form.getlist('admno') if str(value).strip()))
+        if not selected or len(selected) > 100:
+            flash('Select between 1 and 100 students for bulk issuance.', 'error')
+            return redirect(url_for('students.student_id_cards_workspace'))
+        rows = service.get_workspace_students(limit=200)
+        allowed = {str(row['AdmNo']) for row in rows}
+        if not set(selected).issubset(allowed):
+            abort(404)
+        for admno in selected:
+            try:
+                _require_id_card_photo_available(admno, service.school_id)
+                service.issue(admno=admno, actor_user_id=session['userNo'],
+                              expires_at=request.form.get('expires_at'), ip_address=request.remote_addr)
+                successes.append(admno)
+            except (StudentIDCardError, PrivateStorageError) as exc:
+                errors.append(f'{admno}: {exc}')
+        if successes:
+            flash(f'Issued {len(successes)} student card(s).', 'success')
+        if errors:
+            flash('Some cards were not issued: ' + '; '.join(errors[:8]), 'error')
+        return redirect(url_for('students.student_id_cards_workspace'))
+    finally:
+        connection.close()
+
+
 @students_bp.route('/student/<admno>')
 @login_required
 def student_profile(admno):
@@ -1020,6 +1403,32 @@ def student_profile(admno):
     )
 
     profile_tabs = {'overview', 'activity', 'academic', 'subjects', 'exams'}
+    id_card_service = _student_id_card_service(connection, service.school_id)
+    id_card_permissions = set()
+    student_id_cards = []
+    student_id_card_histories = {}
+    id_card_workspace_error = None
+    try:
+        if session.get('is_admin') or session.get('is_super_admin'):
+            id_card_permissions = set(ID_CARD_PERMISSIONS)
+        elif session.get('userNo') and _student_profile_has_module_access('students', service.school_id):
+            id_card_permissions = id_card_service.permissions_for_user(session.get('userNo'))
+        if 'card_view' in id_card_permissions:
+            profile_tabs.add('id-cards')
+            student_id_cards = id_card_service.list_student_cards(admno)
+            student_id_card_histories = {
+                int(card['id']): id_card_service.history(admno, card['id'])
+                for card in student_id_cards
+            }
+    except DatabaseError as exc:
+        id_card_permissions = set()
+        id_card_workspace_error = (
+            'Student ID card setup is incomplete. Contact an administrator to apply the required database migration.'
+            if isinstance(exc, ProgrammingError) and exc.args and exc.args[0] == 1146
+            else 'Student ID card records are temporarily unavailable. Contact an administrator.'
+        )
+        current_app.logger.error('Student ID card database operation failed (error code %s).',
+                                 exc.args[0] if exc.args else 'unknown')
     document_permissions = set()
     student_documents = []
     document_categories = []
@@ -1080,6 +1489,10 @@ def student_profile(admno):
                           document_permissions=document_permissions,
                           student_documents=student_documents,
                           document_categories=document_categories,
+                          id_card_permissions=id_card_permissions,
+                          student_id_cards=student_id_cards,
+                          student_id_card_histories=student_id_card_histories,
+                          id_card_workspace_error=id_card_workspace_error,
                           has_student_photo=has_student_photo,
                           document_workspace_error=document_workspace_error,
                           format_profile_date=format_admission_register_date,

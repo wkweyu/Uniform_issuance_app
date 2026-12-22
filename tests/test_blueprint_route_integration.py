@@ -6707,11 +6707,25 @@ def test_student_profile_loads_attendance_for_selected_school_and_preserves_tab_
                 }],
             }
 
+    class ProfileIDCardService:
+        def __init__(self, _connection, school_id):
+            self.school_id = school_id
+
+        def permissions_for_user(self, _user_id):
+            return set()
+
+        def expire_due_cards(self, **_kwargs):
+            return 0
+
+        def list_student_cards(self, _admno):
+            return []
+
     monkeypatch.setattr(students_routes, "StudentService", ProfileStudentService)
     monkeypatch.setattr(students_routes, "FeesService", ProfileFeesService)
     monkeypatch.setattr(students_routes, "ExamManagementService", ProfileExamService)
     monkeypatch.setattr(students_routes, "ExamAccessService", ProfileExamAccessService)
     monkeypatch.setattr(students_routes, "AttendanceService", ProfileAttendanceService)
+    monkeypatch.setattr(students_routes, "_student_id_card_service", ProfileIDCardService)
     monkeypatch.setattr(students_routes, "_student_document_service", lambda *_: type(
         "NoDocumentGrants", (), {
             "school_id": school.id,

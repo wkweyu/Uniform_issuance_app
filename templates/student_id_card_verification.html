@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block title %}Student ID Verification{% endblock %}
+{% block content %}
+<section class="student-page max-w-2xl mx-auto px-4 py-10">
+  <div class="student-card p-6">
+    <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Authenticated card check</p>
+    <h1 class="text-2xl font-bold mt-1">Student ID verification</h1>
+    {% if verification_status == 'UNKNOWN' %}<div class="mt-5 rounded-lg bg-rose-50 text-rose-800 p-4 font-semibold">Unknown card. No matching card is registered for this school.</div>
+    {% else %}<div class="mt-5 rounded-lg p-4 font-bold {% if verification_status == 'ACTIVE' %}bg-emerald-50 text-emerald-800{% else %}bg-amber-50 text-amber-900{% endif %}">{{ verification_status|title|replace('_',' ') }}</div><dl class="mt-4 grid grid-cols-2 gap-3 text-sm"><div><dt class="text-slate-500">Student</dt><dd class="font-semibold">{{ card.full_name }}</dd></div><div><dt class="text-slate-500">Admission no.</dt><dd>{{ card.admno }}</dd></div><div><dt class="text-slate-500">Card serial</dt><dd class="font-mono">{{ card.card_serial }}</dd></div><div><dt class="text-slate-500">Class / stream</dt><dd>{{ card.class_name or 'Unassigned' }}{% if card.stream %} · {{ card.stream }}{% endif %}</dd></div><div><dt class="text-slate-500">Issued</dt><dd>{{ card.issued_at }}</dd></div><div><dt class="text-slate-500">Expiry</dt><dd>{{ card.expires_at or 'No expiry' }}</dd></div></dl>{% if card.revocation_reason %}<p class="mt-3 text-sm">Reason: {{ card.revocation_reason }}</p>{% endif %}{% endif %}
+  </div>
+</section>
+{% endblock %}
