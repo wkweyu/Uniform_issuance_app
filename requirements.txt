@@ -14,3 +14,4 @@ python-dotenv
 openpyxl>=3.1,<4
 boto3>=1.35,<2
 paramiko>=3.5,<5
+qrcode[pil]>=8.0,<9

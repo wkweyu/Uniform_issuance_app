@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% block title %}Student ID Cards - {{ school.school_name }}{% endblock %}
+{% block content %}
+<div class="student-page max-w-7xl mx-auto px-4 py-5">
+  <header class="flex flex-wrap items-end justify-between gap-4 mb-5">
+    <div><p class="text-xs font-bold uppercase tracking-wider text-blue-700">Student Module</p><h1 class="text-2xl font-bold">Student ID Cards</h1><p class="text-sm text-slate-500">Find students, check photo readiness and manage issued cards.</p></div>
+    {% if 'card_configure' in card_permissions %}<div class="flex flex-wrap gap-2"><form method="post" action="{{ url_for('students.reconcile_expired_student_id_cards') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="limit" value="100"><button class="student-btn student-btn--secondary" type="submit">Reconcile up to 100 expired cards</button></form><a class="student-btn student-btn--secondary" href="{{ url_for('students.student_id_card_config') }}"><i class="fas fa-sliders mr-1"></i> Card design</a></div>{% endif %}
+  </header>
+  <form method="get" class="student-card p-4 mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" aria-label="Filter student cards">
+    <label class="text-xs font-semibold">Search name or admission no.<input class="mt-1 w-full" type="search" name="q" value="{{ filters.get('q','') }}" placeholder="Search students"></label>
+    <label class="text-xs font-semibold">Class<select class="mt-1 w-full" name="class_name"><option value="">All classes</option>{% for value in facets.classes %}<option value="{{ value }}" {% if filters.get('class_name') == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
+    <label class="text-xs font-semibold">Stream<select class="mt-1 w-full" name="stream"><option value="">All streams</option>{% for value in facets.streams %}<option value="{{ value }}" {% if filters.get('stream') == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
+    <label class="text-xs font-semibold">Card status<select class="mt-1 w-full" name="card_status"><option value="">All statuses</option>{% for value,label in [('NOT_ISSUED','Not issued'),('ACTIVE','Active'),('EXPIRED','Expired'),('REVOKED','Revoked'),('REPLACED','Replaced')] %}<option value="{{ value }}" {% if filters.get('card_status') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <button class="student-btn student-btn--primary self-end" type="submit">Apply filters</button>
+  </form>
+  <form method="post" action="{{ url_for('students.print_student_id_cards') }}" id="id-card-selection-form" class="student-card overflow-hidden">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b p-3">
+      <div class="text-sm text-slate-600">Showing {{ students|length }} student(s) (maximum 200 per filtered view).</div>
+      <div class="flex flex-wrap gap-2">
+        {% if 'card_generate' in card_permissions %}<button type="submit" name="format" value="print" class="student-btn student-btn--secondary"><i class="fas fa-print mr-1"></i> Generate / print selected</button>
+        <button type="submit" name="format" value="pdf" class="student-btn student-btn--secondary"><i class="fas fa-file-pdf mr-1"></i> Export PDF</button>{% endif %}
+        {% if 'card_bulk' in card_permissions %}<button type="submit" formaction="{{ url_for('students.bulk_issue_student_id_cards') }}" class="student-btn student-btn--primary"><i class="fas fa-id-card mr-1"></i> Issue selected</button>{% endif %}
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead class="bg-slate-50 text-xs uppercase text-slate-600"><tr><th class="p-3"><input type="checkbox" aria-label="Select all visible students" id="id-card-select-all"></th><th class="p-3 text-left">Student</th><th class="p-3 text-left">Class / Stream</th><th class="p-3 text-left">Photo</th><th class="p-3 text-left">Card status</th><th class="p-3 text-left">Serial / expiry</th><th class="p-3 text-right">Actions</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+        {% for student in students %}
+          <tr>
+            <td class="p-3"><input type="checkbox" name="admno" value="{{ student.AdmNo }}" class="id-card-select" aria-label="Select {{ student.FName }} {{ student.SName }}"></td>
+            <td class="p-3"><a class="font-semibold text-blue-700 hover:underline" href="{{ url_for('students.student_profile', admno=student.AdmNo) }}">{{ student.FName }} {{ student.MName or '' }} {{ student.SName }}</a><div class="text-xs text-slate-500">Adm #{{ student.AdmNo }}</div></td>
+            <td class="p-3">{{ student.class_name or 'Unassigned' }}{% if student.stream %}<span class="text-slate-500"> · {{ student.stream }}</span>{% endif %}</td>
+            <td class="p-3">{% if student.photo_id %}<span class="text-emerald-700">Available</span>{% else %}<span class="text-amber-700">Missing photo</span>{% endif %}</td>
+            <td class="p-3"><span class="rounded-full px-2 py-1 text-xs font-semibold {% if student.effective_status == 'ACTIVE' %}bg-emerald-50 text-emerald-700{% elif student.effective_status == 'NOT_ISSUED' %}bg-slate-100 text-slate-600{% else %}bg-amber-50 text-amber-800{% endif %}">{{ student.effective_status|replace('_',' ')|title }}</span></td>
+            <td class="p-3"><span class="font-mono text-xs">{{ student.card_serial or '—' }}</span>{% if student.expires_at %}<div class="text-xs text-slate-500">Expires {{ student.expires_at }}</div>{% endif %}</td>
+            <td class="p-3 text-right"><a class="student-btn student-btn--secondary student-btn--compact" href="{{ url_for('students.student_id_card_preview', admno=student.AdmNo) }}">Preview / manage</a></td>
+          </tr>
+        {% else %}<tr><td colspan="7" class="p-8 text-center text-slate-500">No students match these filters.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+</div>
+<script>
+document.getElementById('id-card-select-all')?.addEventListener('change', function () {
+  document.querySelectorAll('.id-card-select').forEach((item) => { item.checked = this.checked; });
+});
+</script>
+{% endblock %}

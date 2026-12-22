@@ -249,6 +249,12 @@ def manage_user_modules(user_id):
         selected_document_permissions = request.form.getlist('student_document_permissions')
         allowed_document_permissions = {'view', 'upload', 'replace', 'verify', 'archive', 'download'}
         selected_document_permissions = sorted(set(selected_document_permissions) & allowed_document_permissions)
+        selected_id_card_permissions = request.form.getlist('student_id_card_permissions')
+        allowed_id_card_permissions = {
+            'card_view', 'card_generate', 'card_issue', 'card_bulk', 'card_replace',
+            'card_revoke', 'card_configure', 'card_verify',
+        }
+        selected_id_card_permissions = sorted(set(selected_id_card_permissions) & allowed_id_card_permissions)
         connection = get_db_connection()
         try:
             with connection.cursor() as cursor:
@@ -272,7 +278,8 @@ def manage_user_modules(user_id):
                 )
                 current_document_permissions = {row['permission_code'] for row in cursor.fetchall()}
                 next_document_permissions = (
-                    set(selected_document_permissions) if 'students' in selected_modules else set()
+                    (set(selected_document_permissions) | set(selected_id_card_permissions))
+                    if 'students' in selected_modules else set()
                 )
                 actor_id = session.get('userNo')
                 for permission_code in sorted(current_document_permissions - next_document_permissions):
@@ -339,4 +346,5 @@ def manage_user_modules(user_id):
         modules=modules,
         granted_count=len(granted),
         student_document_permissions=document_permissions,
+        student_id_card_permissions={code for code in document_permissions if code.startswith('card_')},
     )
