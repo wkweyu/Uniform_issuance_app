@@ -309,6 +309,46 @@ def collect_diagnostics(path: Path, expected_pt: tuple[float, float], expected_p
             for word in page.extract_words() for image in page.images
             if min(word["x1"], image["x1"]) - max(word["x0"], image["x0"]) > 1.0
             and min(word["bottom"], image["bottom"]) - max(word["top"], image["top"]) > 1.0)
+        if expected_pt == A4_PT:
+            card_w, card_h = ((53.98, 85.6) if orientation == "portrait" else (85.6, 53.98))
+            columns, per_page = ((3, 9) if orientation == "portrait" else (2, 10))
+            left_mm = (210.0 - (columns * card_w + (columns - 1))) / 2.0
+            boxes_by_page = []
+            for page_no in range((len(expected_names) + per_page - 1) // per_page):
+                count = min(per_page, len(expected_names) - page_no * per_page)
+                boxes = []
+                for slot in range(count):
+                    row, col = divmod(slot, columns)
+                    x0 = (left_mm + col * (card_w + 1.0)) * MM_TO_PT
+                    y0 = (8.0 + row * (card_h + 1.0)) * MM_TO_PT
+                    boxes.append((x0, y0, x0 + card_w * MM_TO_PT, y0 + card_h * MM_TO_PT))
+                boxes_by_page.append(boxes)
+        else:
+            boxes_by_page = [[(0.0, 0.0, expected_pt[0], expected_pt[1])]]
+        violations = []
+        for page_no, (page, boxes) in enumerate(zip(plumber.pages, boxes_by_page), 1):
+            words = page.extract_words()
+            for word in words:
+                if (word["x0"] < -0.5 or word["top"] < -0.5 or word["x1"] > page.width + 0.5
+                        or word["bottom"] > page.height + 0.5):
+                    violations.append({"page": page_no, "type": "text_outside_page", "text": word["text"]})
+                if not any(word["x0"] >= b[0] - 1.5 and word["x1"] <= b[2] + 1.5
+                           and word["top"] >= b[1] - 1.5 and word["bottom"] <= b[3] + 1.5 for b in boxes):
+                    violations.append({"page": page_no, "type": "text_outside_card", "text": word["text"]})
+            for image in page.images:
+                if (image["x0"] < -0.5 or image["top"] < -0.5 or image["x1"] > page.width + 0.5
+                        or image["bottom"] > page.height + 0.5):
+                    violations.append({"page": page_no, "type": "image_outside_page"})
+                if not any(image["x0"] >= b[0] - 1.5 and image["x1"] <= b[2] + 1.5
+                           and image["top"] >= b[1] - 1.5 and image["bottom"] <= b[3] + 1.5 for b in boxes):
+                    violations.append({"page": page_no, "type": "image_outside_card"})
+        result["boundary_and_image_placement"] = {
+            "status": "FAIL" if violations else "PASS",
+            "violations": violations[:50],
+            "total_violations": len(violations),
+            "image_count_per_page": [len(page.images) for page in plumber.pages],
+            "expected_cards_per_page": [len(boxes) for boxes in boxes_by_page],
+        }
     except Exception:
         result["pdfplumber"] = {"status": "FAIL", "traceback": traceback.format_exc()}
     finally:
