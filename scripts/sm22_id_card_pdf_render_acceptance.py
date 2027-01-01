@@ -134,7 +134,7 @@ def assert_pdf(path: Path, expected_pt: tuple[float, float], expected_pages: int
                 if image["x0"] < -0.5 or image["top"] < -0.5 or image["x1"] > page.width + 0.5 or image["bottom"] > page.height + 0.5:
                     fail(f"{path.name}: image outside page {page_no}")
                 image_boxes.append((image["x0"], image["top"], image["x1"], image["bottom"]))
-            if orientation:
+            if orientation and expected_pt == A4_PT:
                 card_w, card_h = ((53.98, 85.6) if orientation == "portrait" else (85.6, 53.98))
                 cols, per_page = ((3, 9) if orientation == "portrait" else (2, 10))
                 grid_w = cols * card_w + (cols - 1) * 1.0
@@ -155,6 +155,14 @@ def assert_pdf(path: Path, expected_pt: tuple[float, float], expected_pages: int
                                and word["top"] >= y0 - 1.5 and word["bottom"] <= y1 + 1.5
                                for x0, y0, x1, y1 in boxes):
                         fail(f"{path.name}: text overflows card bounds on page {page_no}: {word['text']!r}")
+                for slot, box in enumerate(boxes):
+                    student_index = (page_no - 1) * per_page + slot
+                    card_words = [word for word in words
+                                  if word["x0"] >= box[0] - 1.5 and word["x1"] <= box[2] + 1.5
+                                  and word["top"] >= box[1] - 1.5 and word["bottom"] <= box[3] + 1.5]
+                    card_text = compact(" ".join(word["text"] for word in card_words))
+                    if compact(expected_names[student_index]) not in card_text:
+                        fail(f"{path.name}: student name is missing, clipped, or extracted out of order in card {student_index + 1} on page {page_no}")
                 for image in image_boxes:
                     if not any(image[0] >= x0 - 1.5 and image[2] <= x1 + 1.5
                                and image[1] >= y0 - 1.5 and image[3] <= y1 + 1.5
@@ -163,6 +171,21 @@ def assert_pdf(path: Path, expected_pt: tuple[float, float], expected_pages: int
                 expected_card_count = count
             else:
                 expected_card_count = 1
+                boxes = [(0.0, 0.0, page.width, page.height)]
+                if orientation:
+                    card_text = compact(" ".join(word["text"] for word in words))
+                    if compact(expected_names[0]) not in card_text:
+                        fail(f"{path.name}: student name is missing, clipped, or extracted out of order")
+                    for image in image_boxes:
+                        if not (image[0] >= -1.5 and image[1] >= -1.5
+                                and image[2] <= page.width + 1.5 and image[3] <= page.height + 1.5):
+                            fail(f"{path.name}: photograph or logo placement escapes the card")
+            for word in words:
+                for image in image_boxes:
+                    overlap_w = min(word["x1"], image[2]) - max(word["x0"], image[0])
+                    overlap_h = min(word["bottom"], image[3]) - max(word["top"], image[1])
+                    if overlap_w > 1.0 and overlap_h > 1.0:
+                        fail(f"{path.name}: text/image overlap on page {page_no}: {word['text']!r}")
             if len(image_boxes) < expected_card_count * 2:
                 fail(f"{path.name}: expected logo and photograph placement for each card on page {page_no}; found {len(image_boxes)} images for {expected_card_count} cards")
 
@@ -199,6 +222,8 @@ def main() -> int:
     if not output.is_relative_to(tmp_root) or output == tmp_root:
         fail(f"Output must be a dedicated directory under {tmp_root}")
     output.mkdir(parents=True, exist_ok=True)
+    if any(output.iterdir()):
+        fail("Output directory must be fresh and empty so failed samples and reports cannot be confused with earlier runs")
 
     records = []
     names = []
@@ -233,44 +258,54 @@ def main() -> int:
               "production_private_storage_accessed": False,
               "runtime": {"python": sys.version.split()[0], "weasyprint": weasyprint.__version__},
               "template": str(template.name), "checks": {}, "artifacts": [], "verdict": "FAIL"}
+    failures = []
+
+    def run_case(key: str, action) -> None:
+        try:
+            report["checks"][key] = {"status": "PASS", **action()}
+        except Exception as exc:
+            failure = f"{key}: {type(exc).__name__}: {exc}"
+            failures.append(failure)
+            report["checks"][key] = {"status": "FAIL", "error": failure}
+
+    def individual(orientation: str, dims: tuple[float, float]) -> dict:
+        name = f"individual-cr80-{orientation}.pdf"
+        path = output / name
+        html = render_template(template, orientation, records[:1], single=True)
+        render_pdf(html, path, template)
+        result = assert_pdf(path, dims, 1, names[:1], orientation)
+        result["qr_codes_decoded"] = decode_qrs(path, {first_url})
+        return result
+
+    def bulk(orientation: str) -> dict:
+        name = f"bulk-a4-{orientation}-21-cards.pdf"
+        path = output / name
+        html = render_template(template, orientation, records, single=False)
+        render_pdf(html, path, template)
+        result = assert_pdf(path, A4_PT, 3, names, orientation)
+        result["qr_codes_decoded"] = decode_qrs(path, expected_urls)
+        return result
+
     try:
-        for orientation, dims in (("landscape", CR80_LANDSCAPE_PT), ("portrait", CR80_PORTRAIT_PT)):
-            name = f"individual-cr80-{orientation}.pdf"
-            path = output / name
-            html = render_template(template, orientation, records[:1], single=True)
-            render_pdf(html, path, template)
-            result = assert_pdf(path, dims, 1, names[:1])
-            result["qr_codes_decoded"] = decode_qrs(path, {first_url})
-            report["checks"][f"individual_cr80_{orientation}"] = result
-            report["artifacts"].append(name)
-
-        for orientation in ("landscape", "portrait"):
-            name = f"bulk-a4-{orientation}-21-cards.pdf"
-            path = output / name
-            html = render_template(template, orientation, records, single=False)
-            render_pdf(html, path, template)
-            result = assert_pdf(path, A4_PT, 3, names, orientation)
-            result["qr_codes_decoded"] = decode_qrs(path, expected_urls)
-            report["checks"][f"bulk_a4_{orientation}_three_page_batch"] = result
-            report["artifacts"].append(name)
-
-        report["checks"]["long_names_and_school_branding"] = "PASS; present and within page/card text bounds in all outputs"
-        report["checks"]["photographs_logo_qr"] = "PASS; synthetic raster assets embedded and QR targets independently decoded from rendered PDFs"
-        report["checks"]["print_navigation_and_blank_pages"] = "PASS; no navigation strings, exact page counts, nonblank pages"
-        report["verdict"] = "PASS"
-    except Exception as exc:
-        report["error"] = f"{type(exc).__name__}: {exc}"
-        report["verdict"] = "FAIL"
-        raise
+        run_case("individual_cr80_landscape", lambda: individual("landscape", CR80_LANDSCAPE_PT))
+        run_case("individual_cr80_portrait", lambda: individual("portrait", CR80_PORTRAIT_PT))
+        run_case("bulk_a4_landscape_three_page_batch", lambda: bulk("landscape"))
+        run_case("bulk_a4_portrait_three_page_batch", lambda: bulk("portrait"))
+        summary_status = "FAIL" if failures else "PASS"
+        report["checks"]["long_names_and_school_branding"] = {"status": summary_status}
+        report["checks"]["photographs_logo_qr"] = {"status": summary_status}
+        report["checks"]["print_navigation_and_blank_pages"] = {"status": summary_status}
+        report["failures"] = failures
+        report["verdict"] = "FAIL" if failures else "PASS"
     finally:
         report["artifacts"] = [
-            {"name": name, "size_bytes": (output / name).stat().st_size,
-             "sha256": hashlib.sha256((output / name).read_bytes()).hexdigest()}
-            for name in report["artifacts"] if (output / name).is_file()
+            {"name": path.name, "size_bytes": path.stat().st_size,
+             "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            for path in sorted(output.glob("*.pdf"))
         ]
         (output / "acceptance-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
-    return 0
+    return 0 if report["verdict"] == "PASS" else 1
 
 
 if __name__ == "__main__":
