@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import tempfile
+import traceback
 import unicodedata
 from datetime import date
 from pathlib import Path
@@ -224,6 +225,103 @@ def decode_qrs(path: Path, expected_urls: set[str]) -> int:
     return len(expected_urls)
 
 
+def collect_diagnostics(path: Path, expected_pt: tuple[float, float], expected_pages: int,
+                        expected_names: list[str], orientation: str,
+                        expected_urls: set[str]) -> dict:
+    """Run independent inspectors after a case failure; preserve each result."""
+    result: dict[str, object] = {}
+
+    def run(name: str, action) -> None:
+        try:
+            result[name] = {"status": "PASS", "result": action()}
+        except Exception as exc:
+            result[name] = {"status": "FAIL", "error": f"{type(exc).__name__}: {exc}",
+                            "traceback": traceback.format_exc()}
+
+    if not path.is_file():
+        result["pdf_exists"] = {"status": "FAIL", "error": "Renderer produced no PDF file"}
+        return result
+
+    reader = None
+    doc = None
+    plumber = None
+    try:
+        reader = PdfReader(str(path))
+        result["pypdf_dimensions_and_pagination"] = {
+            "status": "PASS" if len(reader.pages) == expected_pages and all(
+                abs(float(p.mediabox.width) - expected_pt[0]) <= 1.0
+                and abs(float(p.mediabox.height) - expected_pt[1]) <= 1.0 for p in reader.pages) else "FAIL",
+            "pages": len(reader.pages),
+            "dimensions_pt": [[round(float(p.mediabox.width), 2), round(float(p.mediabox.height), 2)] for p in reader.pages],
+            "expected_pages": expected_pages, "expected_dimensions_pt": list(expected_pt),
+        }
+        pypdf_text = "\n".join(p.extract_text() or "" for p in reader.pages)
+        result["pypdf_text_completeness"] = {
+            "status": "PASS" if all(compact(n) in compact(pypdf_text) for n in expected_names) else "FAIL",
+            "name_matches": {n: compact(n) in compact(pypdf_text) for n in expected_names},
+            "text": pypdf_text[:12000],
+        }
+        result["pypdf_image_object_counts"] = [len(p.images) for p in reader.pages]
+    except Exception:
+        result["pypdf"] = {"status": "FAIL", "traceback": traceback.format_exc()}
+        pypdf_text = ""
+
+    try:
+        doc = fitz.open(path)
+        fitz_text = "\n".join(p.get_text(sort=True) for p in doc)
+        result["pymupdf_text_and_geometry"] = {
+            "status": "PASS" if len(doc) == expected_pages and all(
+                abs(p.rect.width - expected_pt[0]) <= 1.0 and abs(p.rect.height - expected_pt[1]) <= 1.0 for p in doc)
+                and all(compact(n) in compact(fitz_text) for n in expected_names) else "FAIL",
+            "pages": len(doc),
+            "dimensions_pt": [[round(p.rect.width, 2), round(p.rect.height, 2)] for p in doc],
+            "name_matches": {n: compact(n) in compact(fitz_text) for n in expected_names},
+            "text": fitz_text[:12000],
+            "word_boxes": [[(w[4], round(w[0], 1), round(w[1], 1), round(w[2], 1), round(w[3], 1))
+                            for w in p.get_text("words")[:250]] for p in doc],
+        }
+    except Exception:
+        result["pymupdf"] = {"status": "FAIL", "traceback": traceback.format_exc()}
+
+    try:
+        plumber = pdfplumber.open(path)
+        pages = []
+        for page in plumber.pages:
+            words = page.extract_words()
+            spatial = sorted(words, key=lambda w: (round(w["top"] / 2.0), w["x0"]))
+            pages.append({
+                "dimensions_pt": [round(page.width, 2), round(page.height, 2)],
+                "word_count": len(words),
+                "text_native_order": " ".join(w["text"] for w in words)[:8000],
+                "text_spatial_order": " ".join(w["text"] for w in spatial)[:8000],
+                "words": [{"text": w["text"], "x0": round(w["x0"], 2), "top": round(w["top"], 2),
+                           "x1": round(w["x1"], 2), "bottom": round(w["bottom"], 2)} for w in spatial[:300]],
+                "image_boxes": [{"x0": round(i["x0"], 2), "top": round(i["top"], 2),
+                                 "x1": round(i["x1"], 2), "bottom": round(i["bottom"], 2)} for i in page.images],
+            })
+        result["pdfplumber_pages_and_extraction"] = {
+            "status": "PASS" if len(pages) == expected_pages else "FAIL", "pages": pages,
+            "name_matches_native": {n: compact(n) in compact(" ".join(p["text_native_order"] for p in pages)) for n in expected_names},
+            "name_matches_spatial": {n: compact(n) in compact(" ".join(p["text_spatial_order"] for p in pages)) for n in expected_names},
+        }
+        result["text_image_overlap_count"] = sum(
+            1 for page, plumber_page in zip(plumber.pages, pages)
+            for word in page.extract_words() for image in page.images
+            if min(word["x1"], image["x1"]) - max(word["x0"], image["x0"]) > 1.0
+            and min(word["bottom"], image["bottom"]) - max(word["top"], image["top"]) > 1.0)
+    except Exception:
+        result["pdfplumber"] = {"status": "FAIL", "traceback": traceback.format_exc()}
+    finally:
+        if plumber is not None:
+            plumber.close()
+        if doc is not None:
+            doc.close()
+
+    run("independent_qr_decode", lambda: {"decoded": decode_qrs(path, expected_urls)})
+    run("pdf_sha256", lambda: hashlib.sha256(path.read_bytes()).hexdigest())
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--template", type=Path, default=Path(__file__).with_name("student_id_card_print.html"))
@@ -273,13 +371,18 @@ def main() -> int:
               "template": str(template.name), "checks": {}, "artifacts": [], "verdict": "FAIL"}
     failures = []
 
-    def run_case(key: str, action) -> None:
+    def run_case(key: str, action, diagnostic) -> None:
         try:
             report["checks"][key] = {"status": "PASS", **action()}
         except Exception as exc:
             failure = f"{key}: {type(exc).__name__}: {exc}"
             failures.append(failure)
-            report["checks"][key] = {"status": "FAIL", "error": failure}
+            entry = {"status": "FAIL", "error": failure, "traceback": traceback.format_exc()}
+            try:
+                entry["independent_diagnostics"] = diagnostic()
+            except Exception:
+                entry["diagnostic_collection_error"] = traceback.format_exc()
+            report["checks"][key] = entry
 
     def individual(orientation: str, dims: tuple[float, float]) -> dict:
         name = f"individual-cr80-{orientation}.pdf"
@@ -299,15 +402,23 @@ def main() -> int:
         result["qr_codes_decoded"] = decode_qrs(path, expected_urls)
         return result
 
+    def diagnose_individual(orientation: str, dims: tuple[float, float]) -> dict:
+        return collect_diagnostics(output / f"individual-cr80-{orientation}.pdf", dims, 1,
+                                   names[:1], orientation, {first_url})
+
+    def diagnose_bulk(orientation: str) -> dict:
+        return collect_diagnostics(output / f"bulk-a4-{orientation}-21-cards.pdf", A4_PT, 3,
+                                   names, orientation, expected_urls)
+
     try:
-        run_case("individual_cr80_landscape", lambda: individual("landscape", CR80_LANDSCAPE_PT))
-        run_case("individual_cr80_portrait", lambda: individual("portrait", CR80_PORTRAIT_PT))
-        run_case("bulk_a4_landscape_three_page_batch", lambda: bulk("landscape"))
-        run_case("bulk_a4_portrait_three_page_batch", lambda: bulk("portrait"))
-        summary_status = "FAIL" if failures else "PASS"
-        report["checks"]["long_names_and_school_branding"] = {"status": summary_status}
-        report["checks"]["photographs_logo_qr"] = {"status": summary_status}
-        report["checks"]["print_navigation_and_blank_pages"] = {"status": summary_status}
+        run_case("individual_cr80_landscape", lambda: individual("landscape", CR80_LANDSCAPE_PT),
+                 lambda: diagnose_individual("landscape", CR80_LANDSCAPE_PT))
+        run_case("individual_cr80_portrait", lambda: individual("portrait", CR80_PORTRAIT_PT),
+                 lambda: diagnose_individual("portrait", CR80_PORTRAIT_PT))
+        run_case("bulk_a4_landscape_three_page_batch", lambda: bulk("landscape"),
+                 lambda: diagnose_bulk("landscape"))
+        run_case("bulk_a4_portrait_three_page_batch", lambda: bulk("portrait"),
+                 lambda: diagnose_bulk("portrait"))
         report["failures"] = failures
         report["verdict"] = "FAIL" if failures else "PASS"
     finally:
