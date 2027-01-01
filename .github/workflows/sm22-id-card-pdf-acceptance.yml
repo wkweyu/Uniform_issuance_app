@@ -1,6 +1,10 @@
 name: SM2.2 ID Card PDF Acceptance
 
 on:
+  pull_request:
+    branches:
+      - feature/sm2.1-sftp-private-storage
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
@@ -8,6 +12,11 @@ permissions:
 
 jobs:
   pdf-acceptance:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.number == 71 &&
+       github.event.pull_request.head.ref == 'feature/sm2.2-student-id-cards' &&
+       github.event.pull_request.base.ref == 'feature/sm2.1-sftp-private-storage')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -47,7 +56,7 @@ jobs:
       - name: Checkout reviewed PR branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
