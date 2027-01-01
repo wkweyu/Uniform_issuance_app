@@ -1,0 +1,273 @@
+"""Standalone SM2.2 card-template PDF acceptance (no Flask or database).
+
+Run with the reviewed student_id_card_print.html copied beside this script.
+The template is the application's real Jinja card template. Only its outer
+base.html shell is replaced with a minimal print harness so this script never
+imports or initializes the production application.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import re
+import sys
+import tempfile
+import unicodedata
+from datetime import date
+from pathlib import Path
+
+import fitz
+import pdfplumber
+import qrcode
+import weasyprint
+import zxingcpp
+from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, select_autoescape
+from PIL import Image, ImageDraw
+from pypdf import PdfReader
+from qrcode.image.svg import SvgPathImage
+
+
+MM_TO_PT = 72.0 / 25.4
+A4_PT = (210.0 * MM_TO_PT, 297.0 * MM_TO_PT)
+CR80_LANDSCAPE_PT = (85.6 * MM_TO_PT, 53.98 * MM_TO_PT)
+CR80_PORTRAIT_PT = (53.98 * MM_TO_PT, 85.6 * MM_TO_PT)
+NAV_TERMS = ("Back to workspace", "Dashboard", "Logout", "Student Directory")
+LONG_SCHOOL = "Mother Kevin School for International Learning and Community Leadership"
+
+
+def fail(message: str) -> None:
+    raise AssertionError(message)
+
+
+def compact(text: str) -> str:
+    normalized = unicodedata.normalize("NFKD", text).casefold()
+    return "".join(char for char in normalized if char.isalnum())
+
+
+def png_data(color: str, label: str, size: tuple[int, int] = (480, 600)) -> str:
+    image = Image.new("RGB", size, color)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((12, 12, size[0] - 12, size[1] - 12), outline="white", width=12)
+    draw.text((28, size[1] // 2), label, fill="white", stroke_width=1)
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    import base64
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def qr_data(url: str) -> str:
+    import base64
+    output = io.BytesIO()
+    qrcode.make(url, image_factory=SvgPathImage, box_size=4, border=2).save(output)
+    return "data:image/svg+xml;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+
+
+def render_template(template_path: Path, orientation: str, records: list[dict], *, single: bool) -> str:
+    # The actual card template extends base.html. A minimal base shell keeps
+    # this harness independent of Flask globals, auth, config and DB startup.
+    minimal_base = """<!doctype html><html><head><meta charset='utf-8'><title>{% block title %}Synthetic cards{% endblock %}</title></head><body>{% block content %}{% endblock %}</body></html>"""
+    env = Environment(
+        loader=ChoiceLoader([DictLoader({"base.html": minimal_base}),
+                             FileSystemLoader(str(template_path.parent))]),
+        autoescape=select_autoescape(["html", "xml"]),
+    )
+    env.globals["url_for"] = lambda endpoint, **kwargs: "/synthetic/" + endpoint.replace(".", "/")
+    env.globals["csrf_token"] = lambda: "synthetic-csrf-token"
+    config = {"orientation": orientation, "primary_color": "#1e40af",
+              "secondary_color": "#6d28d9", "footer_text": "Synthetic acceptance • confidential"}
+    branding = {"school_name": LONG_SCHOOL, "phone": "+254700000000", "email": "synthetic@example.invalid"}
+    context = {
+        "school": {"school_name": LONG_SCHOOL}, "config": config, "branding": branding,
+        "logo_data": records[0]["logo_data"], "card_records": records,
+        "single_card": single, "card_permissions": set(), "student_id_cards": [],
+    }
+    if single:
+        context.update({"student": records[0]["student"], "card": records[0]["card"]})
+    return env.get_template(template_path.name).render(**context)
+
+
+def render_pdf(html: str, path: Path, template_path: Path) -> None:
+    # Same production renderer call used by print_student_id_cards().
+    weasyprint.HTML(string=html, base_url=str(template_path.parent.parent)).write_pdf(str(path))
+
+
+def assert_pdf(path: Path, expected_pt: tuple[float, float], expected_pages: int,
+               expected_names: list[str], orientation: str | None = None) -> dict:
+    reader = PdfReader(str(path))
+    if len(reader.pages) != expected_pages:
+        fail(f"{path.name}: expected {expected_pages} pages, got {len(reader.pages)}")
+    page_dims = []
+    all_text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    for i, page in enumerate(reader.pages, 1):
+        width, height = float(page.mediabox.width), float(page.mediabox.height)
+        if abs(width - expected_pt[0]) > 1.0 or abs(height - expected_pt[1]) > 1.0:
+            fail(f"{path.name}: page {i} dimensions {width:.2f}x{height:.2f}pt; expected {expected_pt}")
+        page_dims.append([round(width, 2), round(height, 2)])
+        if len(page.images) < 2:
+            fail(f"{path.name}: page {i} is missing an embedded logo or student photograph")
+    text_compact = compact(all_text)
+    for name in expected_names:
+        if compact(name) not in text_compact:
+            fail(f"{path.name}: missing or clipped required student name {name!r}")
+    if compact(LONG_SCHOOL) not in text_compact:
+        fail(f"{path.name}: missing or clipped school branding")
+    for term in NAV_TERMS:
+        if compact(term) in text_compact:
+            fail(f"{path.name}: unexpected navigation text {term!r} is printed")
+
+    with pdfplumber.open(path) as pdf:
+        for page_no, page in enumerate(pdf.pages, 1):
+            words = page.extract_words()
+            if not words:
+                fail(f"{path.name}: blank page {page_no}")
+            for word in words:
+                if (word["x0"] < -0.5 or word["top"] < -0.5
+                        or word["x1"] > page.width + 0.5 or word["bottom"] > page.height + 0.5):
+                    fail(f"{path.name}: text outside page {page_no}: {word!r}")
+            image_boxes = []
+            for image in page.images:
+                if image["x0"] < -0.5 or image["top"] < -0.5 or image["x1"] > page.width + 0.5 or image["bottom"] > page.height + 0.5:
+                    fail(f"{path.name}: image outside page {page_no}")
+                image_boxes.append((image["x0"], image["top"], image["x1"], image["bottom"]))
+            if orientation:
+                card_w, card_h = ((53.98, 85.6) if orientation == "portrait" else (85.6, 53.98))
+                cols, per_page = ((3, 9) if orientation == "portrait" else (2, 10))
+                grid_w = cols * card_w + (cols - 1) * 1.0
+                left_mm = (210.0 - grid_w) / 2.0
+                first_index = (page_no - 1) * per_page
+                count = max(0, min(per_page, len(expected_names) - first_index))
+                rows = (count + cols - 1) // cols
+                boxes = []
+                for row in range(rows):
+                    for col in range(cols):
+                        if row * cols + col >= count:
+                            break
+                        x0 = (left_mm + col * (card_w + 1.0)) * MM_TO_PT
+                        y0 = (8.0 + row * (card_h + 1.0)) * MM_TO_PT
+                        boxes.append((x0, y0, x0 + card_w * MM_TO_PT, y0 + card_h * MM_TO_PT))
+                for word in words:
+                    if not any(word["x0"] >= x0 - 1.5 and word["x1"] <= x1 + 1.5
+                               and word["top"] >= y0 - 1.5 and word["bottom"] <= y1 + 1.5
+                               for x0, y0, x1, y1 in boxes):
+                        fail(f"{path.name}: text overflows card bounds on page {page_no}: {word['text']!r}")
+                for image in image_boxes:
+                    if not any(image[0] >= x0 - 1.5 and image[2] <= x1 + 1.5
+                               and image[1] >= y0 - 1.5 and image[3] <= y1 + 1.5
+                               for x0, y0, x1, y1 in boxes):
+                        fail(f"{path.name}: photograph or logo placement escapes a card on page {page_no}")
+                expected_card_count = count
+            else:
+                expected_card_count = 1
+            if len(image_boxes) < expected_card_count * 2:
+                fail(f"{path.name}: expected logo and photograph placement for each card on page {page_no}; found {len(image_boxes)} images for {expected_card_count} cards")
+
+    return {"pages": len(reader.pages), "page_dimensions_pt": page_dims,
+            "page_dimensions_mm": [[round(x / MM_TO_PT, 2), round(y / MM_TO_PT, 2)] for x, y in page_dims],
+            "text_characters": len(all_text), "student_names_checked": len(expected_names),
+            "text_inside_page_and_card_boundaries": True,
+            "photo_and_logo_placements_inside_card_bounds": True, "unexpected_navigation": False,
+            "size_bytes": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def decode_qrs(path: Path, expected_urls: set[str]) -> int:
+    document = fitz.open(path)
+    decoded: set[str] = set()
+    for page in document:
+        pix = page.get_pixmap(matrix=fitz.Matrix(3.0, 3.0), alpha=False)
+        image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        decoded.update(item.text for item in zxingcpp.read_barcodes(image) if item.text)
+    missing = expected_urls - decoded
+    if missing:
+        fail(f"{path.name}: independently decoded {len(expected_urls) - len(missing)}/{len(expected_urls)} QR codes")
+    return len(expected_urls)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--template", type=Path, default=Path(__file__).with_name("student_id_card_print.html"))
+    parser.add_argument("--output-dir", type=Path, required=True)
+    args = parser.parse_args()
+    template = args.template.resolve(strict=True)
+    output = args.output_dir.resolve()
+    tmp_root = Path(tempfile.gettempdir()).resolve()
+    if not output.is_relative_to(tmp_root) or output == tmp_root:
+        fail(f"Output must be a dedicated directory under {tmp_root}")
+    output.mkdir(parents=True, exist_ok=True)
+
+    records = []
+    names = []
+    expected_urls = set()
+    logo = png_data("#1e40af", "SYNTHETIC SCHOOL", (480, 320))
+    for number in range(1, 22):
+        admno = f"SYNTH-{number:03d}"
+        name = ("ALEXANDRIA INTERNATIONAL LEADERSHIP "
+                "STUDENT WITH A DELIBERATELY VERY LONG NAME" if number == 1 else
+                f"Synthetic Student {number:02d}")
+        token = f"synthetic-nonproduction-card-token-{number:03d}"
+        url = f"https://synthetic-school.example/students/id-cards/verify/{token}"
+        names.append(name)
+        expected_urls.add(url)
+        student = {"AdmNo": admno, "FName": name, "MName": "", "SName": "",
+                   "full_name": name, "class_name": "Grade 6", "stream": "Synthetic A",
+                   "photo_data": png_data("#527a62" if number % 2 else "#795d8a", f"PHOTO {number:02d}")}
+        card = {"issued_at": date(2027, 1, 1), "expires_at": None,
+                "card_serial": f"SYNTH-CARD-{number:03d}", "effective_status": "ACTIVE",
+                "card_token": token, "qr_data": qr_data(url)}
+        branding = {"school_name": LONG_SCHOOL, "phone": "+254700000000", "email": "synthetic@example.invalid"}
+        records.append({"student": student, "card": card,
+                        "config": {"footer_text": "Synthetic acceptance • confidential"},
+                        "branding": branding, "logo_data": logo})
+
+    report = {"acceptance": "SM2.2 standalone PDF rendering only",
+              "synthetic_only": True, "flask_routes_exercised": False,
+              "database_connected": False, "migrations_run": False,
+              "production_private_storage_accessed": False,
+              "runtime": {"python": sys.version.split()[0], "weasyprint": weasyprint.__version__},
+              "template": str(template.name), "checks": {}, "artifacts": [], "verdict": "FAIL"}
+    try:
+        for orientation, dims in (("landscape", CR80_LANDSCAPE_PT), ("portrait", CR80_PORTRAIT_PT)):
+            name = f"individual-cr80-{orientation}.pdf"
+            path = output / name
+            html = render_template(template, orientation, records[:1], single=True)
+            render_pdf(html, path, template)
+            result = assert_pdf(path, dims, 1, names[:1])
+            result["qr_codes_decoded"] = decode_qrs(path, {next(iter(expected_urls))})
+            report["checks"][f"individual_cr80_{orientation}"] = result
+            report["artifacts"].append(name)
+
+        for orientation in ("landscape", "portrait"):
+            name = f"bulk-a4-{orientation}-21-cards.pdf"
+            path = output / name
+            html = render_template(template, orientation, records, single=False)
+            render_pdf(html, path, template)
+            result = assert_pdf(path, A4_PT, 3, names, orientation)
+            result["qr_codes_decoded"] = decode_qrs(path, expected_urls)
+            report["checks"][f"bulk_a4_{orientation}_three_page_batch"] = result
+            report["artifacts"].append(name)
+
+        report["checks"]["long_names_and_school_branding"] = "PASS; present and within page/card text bounds in all outputs"
+        report["checks"]["photographs_logo_qr"] = "PASS; synthetic raster assets embedded and QR targets independently decoded from rendered PDFs"
+        report["checks"]["print_navigation_and_blank_pages"] = "PASS; no navigation strings, exact page counts, nonblank pages"
+        report["verdict"] = "PASS"
+    except Exception as exc:
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        report["verdict"] = "FAIL"
+        raise
+    finally:
+        report["artifacts"] = [
+            {"name": name, "size_bytes": (output / name).stat().st_size,
+             "sha256": hashlib.sha256((output / name).read_bytes()).hexdigest()}
+            for name in report["artifacts"] if (output / name).is_file()
+        ]
+        (output / "acceptance-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
