@@ -161,8 +161,15 @@ def assert_pdf(path: Path, expected_pt: tuple[float, float], expected_pages: int
                                   if word["x0"] >= box[0] - 1.5 and word["x1"] <= box[2] + 1.5
                                   and word["top"] >= box[1] - 1.5 and word["bottom"] <= box[3] + 1.5]
                     card_text = compact(" ".join(word["text"] for word in card_words))
-                    if compact(expected_names[student_index]) not in card_text:
-                        fail(f"{path.name}: student name is missing, clipped, or extracted out of order in card {student_index + 1} on page {page_no}")
+                    required_card_text = (
+                        expected_names[student_index], f"SYNTH-{student_index + 1:03d}",
+                        "Grade 6", "Synthetic A", "01 Jan 2027", "01 Jan 2028",
+                        f"SYNTH-CARD-{student_index + 1:03d}", "Active",
+                        "Synthetic acceptance confidential", LONG_SCHOOL,
+                    )
+                    missing = [text for text in required_card_text if compact(text) not in card_text]
+                    if missing:
+                        fail(f"{path.name}: required card text is missing, clipped, or extracted out of order in card {student_index + 1} on page {page_no}: {missing!r}")
                 for image in image_boxes:
                     if not any(image[0] >= x0 - 1.5 and image[2] <= x1 + 1.5
                                and image[1] >= y0 - 1.5 and image[3] <= y1 + 1.5
@@ -174,8 +181,14 @@ def assert_pdf(path: Path, expected_pt: tuple[float, float], expected_pages: int
                 boxes = [(0.0, 0.0, page.width, page.height)]
                 if orientation:
                     card_text = compact(" ".join(word["text"] for word in words))
-                    if compact(expected_names[0]) not in card_text:
-                        fail(f"{path.name}: student name is missing, clipped, or extracted out of order")
+                    required_card_text = (
+                        expected_names[0], "SYNTH-001", "Grade 6", "Synthetic A",
+                        "01 Jan 2027", "01 Jan 2028", "SYNTH-CARD-001", "Active",
+                        "Synthetic acceptance confidential", LONG_SCHOOL,
+                    )
+                    missing = [text for text in required_card_text if compact(text) not in card_text]
+                    if missing:
+                        fail(f"{path.name}: required card text is missing, clipped, or extracted out of order: {missing!r}")
                     for image in image_boxes:
                         if not (image[0] >= -1.5 and image[1] >= -1.5
                                 and image[2] <= page.width + 1.5 and image[3] <= page.height + 1.5):
@@ -244,7 +257,7 @@ def main() -> int:
         student = {"AdmNo": admno, "FName": name, "MName": "", "SName": "",
                    "full_name": name, "class_name": "Grade 6", "stream": "Synthetic A",
                    "photo_data": png_data("#527a62" if number % 2 else "#795d8a", f"PHOTO {number:02d}")}
-        card = {"issued_at": date(2027, 1, 1), "expires_at": None,
+        card = {"issued_at": date(2027, 1, 1), "expires_at": date(2028, 1, 1),
                 "card_serial": f"SYNTH-CARD-{number:03d}", "effective_status": "ACTIVE",
                 "card_token": token, "qr_data": qr_data(url)}
         branding = {"school_name": LONG_SCHOOL, "phone": "+254700000000", "email": "synthetic@example.invalid"}
