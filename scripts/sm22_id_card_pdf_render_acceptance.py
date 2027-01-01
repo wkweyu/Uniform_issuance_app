@@ -92,7 +92,8 @@ def render_template(template_path: Path, orientation: str, records: list[dict], 
 
 def render_pdf(html: str, path: Path, template_path: Path) -> None:
     # Same production renderer call used by print_student_id_cards().
-    weasyprint.HTML(string=html, base_url=str(template_path.parent.parent)).write_pdf(str(path))
+    payload = weasyprint.HTML(string=html, base_url=str(template_path.parent.parent)).write_pdf()
+    path.write_bytes(payload)
 
 
 def assert_pdf(path: Path, expected_pt: tuple[float, float], expected_pages: int,
@@ -202,6 +203,7 @@ def main() -> int:
     records = []
     names = []
     expected_urls = set()
+    first_url = ""
     logo = png_data("#1e40af", "SYNTHETIC SCHOOL", (480, 320))
     for number in range(1, 22):
         admno = f"SYNTH-{number:03d}"
@@ -210,6 +212,8 @@ def main() -> int:
                 f"Synthetic Student {number:02d}")
         token = f"synthetic-nonproduction-card-token-{number:03d}"
         url = f"https://synthetic-school.example/students/id-cards/verify/{token}"
+        if number == 1:
+            first_url = url
         names.append(name)
         expected_urls.add(url)
         student = {"AdmNo": admno, "FName": name, "MName": "", "SName": "",
@@ -236,7 +240,7 @@ def main() -> int:
             html = render_template(template, orientation, records[:1], single=True)
             render_pdf(html, path, template)
             result = assert_pdf(path, dims, 1, names[:1])
-            result["qr_codes_decoded"] = decode_qrs(path, {next(iter(expected_urls))})
+            result["qr_codes_decoded"] = decode_qrs(path, {first_url})
             report["checks"][f"individual_cr80_{orientation}"] = result
             report["artifacts"].append(name)
 
