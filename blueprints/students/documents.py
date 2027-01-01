@@ -11,7 +11,9 @@ import warnings
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.utils import secure_filename
 
-from core.private_file_storage import PrivateStorageError, create_private_storage
+from core.private_file_storage import (
+    PrivateStorageError, create_private_storage, create_private_storage_for_backend,
+)
 
 
 DOCUMENT_PERMISSIONS = ('view', 'upload', 'replace', 'verify', 'archive', 'download')
@@ -123,6 +125,12 @@ class StudentDocumentService:
         self.school_id = int(school_id)
         self.config = config
         self.storage = storage or create_private_storage(config=config)
+
+    def _storage_for_document(self, backend: str | None):
+        backend = str(backend or self.storage.backend_name).strip().lower()
+        if backend == self.storage.backend_name:
+            return self.storage
+        return create_private_storage_for_backend(backend, config=self.config)
 
     def permissions_for_user(self, user_id: int) -> set[str]:
         with self.connection.cursor() as cursor:
@@ -350,17 +358,17 @@ class StudentDocumentService:
 
     def get_document_bytes(self, *, admno, document_id):
         with self.connection.cursor() as cursor:
-            cursor.execute("""SELECT object_key FROM student_documents
+            cursor.execute("""SELECT object_key, storage_backend FROM student_documents
                              WHERE id = %s AND school_id = %s AND admno = %s""",
                            (int(document_id), self.school_id, str(admno)))
             row = cursor.fetchone()
         if not row:
             raise StudentDocumentError('Student document not found.')
-        return self.storage.get(row['object_key'])
+        return self._storage_for_document(row.get('storage_backend')).get(row['object_key'])
 
     def get_photo_bytes(self, *, admno):
         with self.connection.cursor() as cursor:
-            cursor.execute("""SELECT id, object_key FROM student_documents
+            cursor.execute("""SELECT id, object_key, storage_backend FROM student_documents
                              WHERE school_id = %s AND admno = %s AND category_code = %s
                                AND document_status = 'ACTIVE'
                              ORDER BY version_no DESC, id DESC LIMIT 1""",
@@ -368,4 +376,4 @@ class StudentDocumentService:
             row = cursor.fetchone()
         if not row:
             raise StudentDocumentError('Student photograph not found.')
-        return self.storage.get(row['object_key'])
+        return self._storage_for_document(row.get('storage_backend')).get(row['object_key'])

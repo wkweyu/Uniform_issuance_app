@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}ID Card Design - {{ school.school_name }}{% endblock %}
+{% block content %}
+<div class="student-page max-w-4xl mx-auto px-4 py-5">
+  <a href="{{ url_for('students.student_id_cards_workspace') }}" class="text-sm text-blue-700">Back to Student ID Cards</a>
+  <h1 class="mt-3 text-2xl font-bold">School ID card design</h1>
+  <p class="mb-5 text-sm text-slate-500">School name, logo and contact details use the existing school settings.</p>
+  <form method="post" class="student-card p-5 space-y-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <label class="text-sm font-semibold">Primary colour<input class="mt-1 w-full" type="color" name="primary_color" value="{{ config.primary_color }}" required></label>
+      <label class="text-sm font-semibold">Secondary colour<input class="mt-1 w-full" type="color" name="secondary_color" value="{{ config.secondary_color }}" required></label>
+      <label class="text-sm font-semibold">Orientation<select class="mt-1 w-full" name="orientation"><option value="landscape" {% if config.orientation == 'landscape' %}selected{% endif %}>Landscape — 85.60 × 53.98 mm</option><option value="portrait" {% if config.orientation == 'portrait' %}selected{% endif %}>Portrait — 53.98 × 85.60 mm</option></select></label>
+      <label class="text-sm font-semibold">Default expiry (months)<input class="mt-1 w-full" type="number" min="1" max="120" name="expiry_months" value="{{ config.expiry_months or '' }}" placeholder="No expiry"></label>
+    </div>
+    <label class="block text-sm font-semibold">Footer / school contact text<input class="mt-1 w-full" maxlength="180" name="footer_text" value="{{ config.footer_text }}" placeholder="School phone, email or short message"></label>
+    <div class="flex justify-end"><button class="student-btn student-btn--primary" type="submit">Save card design</button></div>
+  </form>
+</div>
+{% endblock %}

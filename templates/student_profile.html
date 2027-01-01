@@ -157,6 +157,11 @@
                     <i class="fas fa-folder-open mr-1.5 text-sky-700"></i> Documents
                 </button>
                 {% endif %}
+                {% if 'card_view' in id_card_permissions %}
+                <button type="button" role="tab" aria-selected="{{ 'true' if active_profile_tab == 'id-cards' else 'false' }}" aria-controls="tab-id-cards" tabindex="{{ '0' if active_profile_tab == 'id-cards' else '-1' }}" data-profile-tab="id-cards" id="tab-id-cards-btn" class="student-profile-tab">
+                    <i class="fas fa-id-card mr-1.5 text-blue-700"></i> ID Cards
+                </button>
+                {% endif %}
             </div>
 
             <div id="tab-overview" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-overview-btn" tabindex="0" {% if active_profile_tab != 'overview' %}hidden{% endif %}>
@@ -235,7 +240,7 @@
                         {% for event in status_history %}
                         <li class="border-l-2 border-blue-200 pl-3 py-1">
                             <div class="flex flex-wrap items-center gap-2 text-xs">
-                                <span class="font-semibold text-gray-900">{{ event.previous_status|title }} → {{ event.new_status|title }}</span>
+                                <span class="font-semibold text-gray-900">{{ event.previous_status|title }} â†’ {{ event.new_status|title }}</span>
                                 <time class="text-gray-500">{{ display_profile_date(event.effective_at) }}</time>
                                 <span class="text-gray-500">Officer #{{ event.changed_by }}</span>
                             </div>
@@ -312,7 +317,7 @@
                                 <div>
                                     {% if record.history_type == 'movement' %}
                                     <div class="font-bold text-xs text-gray-900">Class moved</div>
-                                    <div class="text-xs text-gray-700">{{ display_profile_value(record.from_class_name, 'Unassigned') }} <span aria-hidden="true">→</span> {{ display_profile_value(record.to_class_name, 'Unassigned') }}</div>
+                                    <div class="text-xs text-gray-700">{{ display_profile_value(record.from_class_name, 'Unassigned') }} <span aria-hidden="true">â†’</span> {{ display_profile_value(record.to_class_name, 'Unassigned') }}</div>
                                     {% else %}
                                     <div class="font-bold text-xs text-gray-900">{{ display_profile_value(record.class_name, 'Unassigned') }}</div>
                                     {% endif %}
@@ -623,6 +628,7 @@
                 </div>
             </div>
             {% if document_workspace_error %}<div class="student-card mb-4 border-l-4 border-amber-500 text-sm text-amber-900" role="status">{{ document_workspace_error }}</div>{% endif %}
+            {% if id_card_workspace_error %}<div class="student-card mb-4 border-l-4 border-amber-500 text-sm text-amber-900" role="status">{{ id_card_workspace_error }}</div>{% endif %}
             {% if document_permissions %}
             <div id="tab-documents" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-documents-btn" tabindex="0" {% if active_profile_tab != 'documents' %}hidden{% endif %}>
                 <div class="student-card space-y-5">
@@ -673,6 +679,21 @@
                             </table>
                         </div>
                     </div>
+                </div>
+            </div>
+            {% endif %}
+            {% if 'card_view' in id_card_permissions %}
+            <div id="tab-id-cards" class="student-profile-panel" role="tabpanel" aria-labelledby="tab-id-cards-btn" tabindex="0" {% if active_profile_tab != 'id-cards' %}hidden{% endif %}>
+                <div class="student-card space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div><h3 class="font-bold text-gray-900 text-sm">Student ID card history</h3><p class="text-xs text-gray-500">Cards are issued separately from previews. Reprints keep the same card identity.</p></div>
+                        <a class="student-btn student-btn--secondary student-btn--compact" href="{{ url_for('students.student_id_card_preview', admno=student.AdmNo) }}">Preview / manage card</a>
+                    </div>
+                    {% if student_id_cards %}
+                    <div class="overflow-x-auto"><table class="min-w-full text-xs"><thead><tr class="border-b text-left text-gray-500"><th class="py-2 pr-3">Serial</th><th class="py-2 pr-3">Status</th><th class="py-2 pr-3">Issued</th><th class="py-2 pr-3">Expires</th><th class="py-2">Events</th></tr></thead><tbody>
+                    {% for card in student_id_cards %}<tr class="border-b border-gray-100 align-top"><td class="py-2 pr-3 font-mono">{{ card.card_serial }}</td><td class="py-2 pr-3">{{ card.effective_status|title }}</td><td class="py-2 pr-3">{{ display_profile_date(card.issued_at) }}</td><td class="py-2 pr-3">{{ display_profile_date(card.expires_at) if card.expires_at else 'No expiry' }}</td><td class="py-2"><details><summary class="cursor-pointer text-blue-700">{{ student_id_card_histories.get(card.id, [])|length }} event(s)</summary><ul class="mt-1 space-y-1">{% for event in student_id_card_histories.get(card.id, []) %}<li>{{ event.event_type|title }} · {{ display_profile_date(event.occurred_at) }}{% if event.details %} · {{ event.details }}{% endif %}</li>{% endfor %}</ul></details></td></tr>{% endfor %}
+                    </tbody></table></div>
+                    {% else %}<p class="text-sm text-gray-500">No student ID cards have been issued.</p>{% endif %}
                 </div>
             </div>
             {% endif %}
