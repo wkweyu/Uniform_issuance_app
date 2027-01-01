@@ -65,7 +65,8 @@ def make_png(color: str, label: str) -> bytes:
 
 
 def assert_pdf(path: Path, expected_size: tuple[float, float], expected_pages: int,
-               names: list[str], school_name: str, nav_terms: list[str]) -> dict:
+               names: list[str], school_name: str, nav_terms: list[str], *,
+               card_orientation: str | None = None) -> dict:
     reader = PdfReader(str(path))
     if len(reader.pages) != expected_pages:
         fail(f"{path.name}: expected {expected_pages} pages, got {len(reader.pages)}")
@@ -96,6 +97,37 @@ def assert_pdf(path: Path, expected_size: tuple[float, float], expected_pages: i
             for word in page.extract_words():
                 if word["x0"] < -0.5 or word["top"] < -0.5 or word["x1"] > page.width + 0.5 or word["bottom"] > page.height + 0.5:
                     fail(f"{path.name}: text outside page on page {index}: {word!r}")
+            if card_orientation:
+                # The printed records use fixed CR80 cards on an A4 grid. Verify
+                # every extracted word remains inside at least one card box;
+                # this catches overflow into page margins/gaps and clipped layouts.
+                card_w, card_h = ((53.98, 85.6) if card_orientation == "portrait" else (85.6, 53.98))
+                columns = 3 if card_orientation == "portrait" else 2
+                slots_per_page = 9 if card_orientation == "portrait" else 10
+                total_w = columns * card_w + (columns - 1) * 1.0
+                left = (210.0 - total_w) / 2.0
+                top = 8.0
+                rectangles = []
+                start = (index - 1) * slots_per_page
+                count = max(0, min(slots_per_page, len(names) - start))
+                rows = (count + columns - 1) // columns
+                for row in range(rows):
+                    for col in range(columns):
+                        slot = row * columns + col
+                        if slot >= count:
+                            break
+                        x0 = (left + col * (card_w + 1.0)) * 72 / 25.4
+                        y0 = (top + row * (card_h + 1.0)) * 72 / 25.4
+                        rectangles.append((x0, y0, x0 + card_w * 72 / 25.4,
+                                           y0 + card_h * 72 / 25.4))
+                for word in page.extract_words():
+                    inside = any(
+                        word["x0"] >= x0 - 1 and word["x1"] <= x1 + 1
+                        and word["top"] >= y0 - 1 and word["bottom"] <= y1 + 1
+                        for x0, y0, x1, y1 in rectangles
+                    )
+                    if not inside:
+                        fail(f"{path.name}: text clipped/outside card bounds on page {index}: {word['text']!r}")
     return {"pages": len(reader.pages), "page_dimensions_pt": dims,
             "text_characters": len(text_all), "words_within_page": True}
 
@@ -274,7 +306,8 @@ def main() -> int:
             pdf_path = output / filename
             pdf_path.write_bytes(response.data)
             bulk[orientation] = assert_pdf(pdf_path, (595.28, 841.89), 2, full_names, school_name,
-                                           ["Back to workspace", "Logout", "Dashboard"])
+                                           ["Back to workspace", "Logout", "Dashboard"],
+                                           card_orientation=orientation)
             bulk[orientation]["qr_codes_decoded"] = qr_count(pdf_path, output / "rendered", expected_urls)
             report["artifacts"].append(filename)
 
@@ -283,7 +316,7 @@ def main() -> int:
         report["checks"]["pdf_privacy_headers"] = "PASS"
         report["checks"]["long_school_and_student_names"] = "PASS; extracted from every PDF"
         report["checks"]["photos_branding_and_qr"] = "PASS; QR decoded independently for all 12 bulk cards in both layouts"
-        report["checks"]["missing_content_clipping_navigation_blank_pages"] = "PASS; required text present, text within page, navigation absent, exact nonblank page count"
+        report["checks"]["missing_content_clipping_navigation_blank_pages"] = "PASS; required text present, every text word within a CR80 card/page, navigation absent, exact nonblank page count"
         report["verdict"] = "PASS"
         (output / "acceptance-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report, indent=2))
