@@ -82,6 +82,24 @@
       </div>
     </div>
 
+    <div class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden mt-6">
+      <div class="px-5 py-4 border-b border-gray-100">
+        <h2 class="text-sm font-semibold text-gray-700 uppercase tracking-wide">Student ID Cards</h2>
+        <p class="text-xs text-gray-500 mt-1">Card actions use the existing school-scoped student grants. Student module access is also required.</p>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-5">
+        {% for code, label in [('card_view', 'View cards and history'), ('card_generate', 'Preview and print cards'), ('card_issue', 'Issue individual cards'), ('card_bulk', 'Issue cards in bulk'), ('card_replace', 'Replace active cards'), ('card_revoke', 'Revoke cards'), ('card_configure', 'Configure card design'), ('card_verify', 'View detailed QR verification')] %}
+        <label class="flex items-center gap-3 rounded-lg border border-gray-100 p-3 text-sm text-gray-700">
+          <input type="checkbox" name="student_id_card_permissions" value="{{ code }}"
+            {% if code in student_id_card_permissions %}checked{% endif %}
+            {% if 'students' not in granted %}disabled{% endif %}
+            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
+          {{ label }}
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+
     <div class="mt-6 flex items-center justify-between">
       <p class="text-xs text-gray-400">Users with no modules assigned cannot access any features.</p>
       <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-lg text-sm font-semibold shadow-sm transition-colors">
