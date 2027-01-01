@@ -14,8 +14,7 @@ jobs:
   pdf-acceptance:
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.pull_request.number == 71 &&
-       github.event.pull_request.head.ref == 'feature/sm2.2-student-id-cards' &&
+      (github.event.pull_request.head.ref == 'feature/sm2.2-student-id-cards' &&
        github.event.pull_request.base.ref == 'feature/sm2.1-sftp-private-storage')
     runs-on: ubuntu-latest
     timeout-minutes: 30
