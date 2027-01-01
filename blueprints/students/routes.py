@@ -18,6 +18,8 @@ from blueprints.attendance.services import AttendanceService
 from datetime import date, datetime
 import csv
 import io
+import os
+from urllib.parse import urlsplit
 from blueprints.students.documents import (
     DOCUMENT_PERMISSIONS, PHOTO_CATEGORY, StudentDocumentConsistencyError,
     StudentDocumentError, StudentDocumentService,
@@ -107,10 +109,44 @@ def _id_card_qr_data(token):
         return None
     import qrcode
     from qrcode.image.svg import SvgPathImage
-    target = url_for('students.verify_student_id_card', card_token=token, _external=True)
+    target = _id_card_verification_url(token)
     output = io.BytesIO()
     qrcode.make(target, image_factory=SvgPathImage, box_size=4, border=2).save(output)
     return 'data:image/svg+xml;base64,' + base64.b64encode(output.getvalue()).decode('ascii')
+
+
+def _id_card_verification_url(token):
+    """Build a QR target from a trusted public origin, never an arbitrary Host header."""
+    path = url_for('students.verify_student_id_card', card_token=token)
+    configured_origin = (
+        current_app.config.get('STUDENT_ID_CARD_PUBLIC_ORIGIN')
+        or os.environ.get('STUDENT_ID_CARD_PUBLIC_ORIGIN')
+        or os.environ.get('RENDER_EXTERNAL_URL')
+    )
+    production = bool(
+        current_app.config.get('RENDER')
+        or current_app.config.get('RENDER_SERVICE_ID')
+        or str(current_app.config.get('APP_ENV', '')).lower() in {'production', 'prod', 'staging'}
+        or str(current_app.config.get('ENVIRONMENT', '')).lower() in {'production', 'prod', 'staging'}
+        or str(current_app.config.get('FLASK_ENV', '')).lower() == 'production'
+    )
+    if not configured_origin:
+        if production:
+            raise StudentIDCardError('A trusted public origin is required to generate student card QR codes.')
+        return url_for('students.verify_student_id_card', card_token=token, _external=True)
+
+    origin = str(configured_origin).strip().rstrip('/')
+    try:
+        parsed = urlsplit(origin)
+        parsed.port  # Force urllib to validate any explicit port value.
+    except ValueError as exc:
+        raise StudentIDCardError('The configured student card public origin is invalid.') from exc
+    if (parsed.scheme not in {'https', 'http'} or not parsed.hostname or parsed.username or parsed.password
+            or parsed.path or parsed.query or parsed.fragment):
+        raise StudentIDCardError('The configured student card public origin is invalid.')
+    if production and parsed.scheme != 'https':
+        raise StudentIDCardError('The student card public origin must use HTTPS in production.')
+    return origin + path
 
 
 def _id_card_logo_data(logo_path):

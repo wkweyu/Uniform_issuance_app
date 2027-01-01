@@ -7,6 +7,8 @@ from werkzeug.exceptions import Forbidden
 from blueprints.students.id_cards import (
     ID_CARD_PERMISSIONS, StudentIDCardError, StudentIDCardService, _valid_color,
 )
+from blueprints.students.routes import _id_card_verification_url
+from app import app as flask_app
 
 
 class FakeCursor:
@@ -87,6 +89,36 @@ def test_invalid_qr_tokens_are_rejected_without_database_lookup():
     service = StudentIDCardService(connection, 41)
     assert service.find_by_token('../../secret') is None
     assert connection.last_cursor.calls == []
+
+
+def test_qr_verification_url_uses_configured_origin_instead_of_request_host(monkeypatch):
+    monkeypatch.setitem(flask_app.config, 'STUDENT_ID_CARD_PUBLIC_ORIGIN', 'https://www.skooltrackpro.com/')
+    with flask_app.test_request_context('/', base_url='https://attacker.invalid'):
+        assert _id_card_verification_url('synthetic-token') == (
+            'https://www.skooltrackpro.com/students/id-cards/verify/synthetic-token'
+        )
+
+
+@pytest.mark.parametrize('origin', [
+    'javascript:alert(1)', 'https://user:pass@school.example',
+    'https://school.example/path', 'https://school.example/?next=evil',
+    'https://school.example:99999', 'https://[invalid-host',
+])
+def test_qr_verification_url_rejects_malformed_configured_origin(monkeypatch, origin):
+    monkeypatch.setitem(flask_app.config, 'STUDENT_ID_CARD_PUBLIC_ORIGIN', origin)
+    with flask_app.test_request_context('/', base_url='https://attacker.invalid'):
+        with pytest.raises(StudentIDCardError, match='origin is invalid'):
+            _id_card_verification_url('synthetic-token')
+
+
+def test_production_qr_url_fails_closed_without_public_origin(monkeypatch):
+    monkeypatch.setitem(flask_app.config, 'STUDENT_ID_CARD_PUBLIC_ORIGIN', None)
+    monkeypatch.setitem(flask_app.config, 'RENDER_SERVICE_ID', 'synthetic-render-service')
+    monkeypatch.delenv('STUDENT_ID_CARD_PUBLIC_ORIGIN', raising=False)
+    monkeypatch.delenv('RENDER_EXTERNAL_URL', raising=False)
+    with flask_app.test_request_context('/', base_url='https://attacker.invalid'):
+        with pytest.raises(StudentIDCardError, match='trusted public origin'):
+            _id_card_verification_url('synthetic-token')
 
 
 def test_exact_bulk_student_lookup_is_school_scoped_and_not_limited_to_workspace_page():
