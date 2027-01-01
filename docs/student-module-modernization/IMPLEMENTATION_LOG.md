@@ -950,3 +950,5 @@ Final validation update: feature-branch commit `4f3211e` passed the full scoped 
 
 
 - Follow-up browser evidence: actual workspace/print templates rendered in a local synthetic Flask harness via Edge/Playwright. Desktop, mobile viewer, profile-link and permission-conditioned template checks passed; synthetic logo/photo/QR rendering and Chromium A4/CR80 print previews passed with CSS page dimensions. This is template-level evidence, not authenticated route acceptance or WeasyPrint validation. See TEST_RESULTS.md.
+
+- 2027-01-01 follow-up: exercised the real Flask ID-card workspace route/decorators with an in-memory school row and synthetic session. Authorized `card_view` passed; missing card permission returned 403; absent tenant context was rejected. Service/database methods and rendering were synthetic stubs, so this does not establish live SQL/RBAC isolation or direct-object behavior. Focused card + migration tests: 33 passed (pytest cache warning only). No code changed. WeasyPrint native runtime remains blocked; see TEST_RESULTS.md.
