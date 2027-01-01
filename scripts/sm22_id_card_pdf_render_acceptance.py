@@ -126,6 +126,16 @@ def assert_pdf(path: Path, expected_pt: tuple[float, float], expected_pages: int
             words = page.extract_words()
             if not words:
                 fail(f"{path.name}: blank page {page_no}")
+            text_overlaps = []
+            for left_index, left in enumerate(words):
+                for right in words[left_index + 1:]:
+                    overlap_w = min(left["x1"], right["x1"]) - max(left["x0"], right["x0"])
+                    overlap_h = min(left["bottom"], right["bottom"]) - max(left["top"], right["top"])
+                    if overlap_w > 1.0 and overlap_h > 1.0:
+                        text_overlaps.append({"left": left["text"], "right": right["text"],
+                                              "overlap_pt": [round(overlap_w, 2), round(overlap_h, 2)]})
+            if text_overlaps:
+                fail(f"{path.name}: overlapping text boxes on page {page_no}: {text_overlaps[:8]!r}")
             for word in words:
                 if (word["x0"] < -0.5 or word["top"] < -0.5
                         or word["x1"] > page.width + 0.5 or word["bottom"] > page.height + 0.5):
@@ -309,6 +319,19 @@ def collect_diagnostics(path: Path, expected_pt: tuple[float, float], expected_p
             for word in page.extract_words() for image in page.images
             if min(word["x1"], image["x1"]) - max(word["x0"], image["x0"]) > 1.0
             and min(word["bottom"], image["bottom"]) - max(word["top"], image["top"]) > 1.0)
+        text_overlaps = []
+        for page_no, page in enumerate(plumber.pages, 1):
+            words = page.extract_words()
+            for left_index, left in enumerate(words):
+                for right in words[left_index + 1:]:
+                    overlap_w = min(left["x1"], right["x1"]) - max(left["x0"], right["x0"])
+                    overlap_h = min(left["bottom"], right["bottom"]) - max(left["top"], right["top"])
+                    if overlap_w > 1.0 and overlap_h > 1.0:
+                        text_overlaps.append({"page": page_no, "left": left["text"],
+                                              "right": right["text"],
+                                              "overlap_pt": [round(overlap_w, 2), round(overlap_h, 2)]})
+        result["text_text_overlap_count"] = len(text_overlaps)
+        result["text_text_overlap_samples"] = text_overlaps[:50]
         if expected_pt == A4_PT:
             card_w, card_h = ((53.98, 85.6) if orientation == "portrait" else (85.6, 53.98))
             columns, per_page = ((3, 9) if orientation == "portrait" else (2, 10))
@@ -338,10 +361,14 @@ def collect_diagnostics(path: Path, expected_pt: tuple[float, float], expected_p
             for image in page.images:
                 if (image["x0"] < -0.5 or image["top"] < -0.5 or image["x1"] > page.width + 0.5
                         or image["bottom"] > page.height + 0.5):
-                    violations.append({"page": page_no, "type": "image_outside_page"})
+                    violations.append({"page": page_no, "type": "image_outside_page",
+                                       "box_pt": [round(image["x0"], 2), round(image["top"], 2),
+                                                  round(image["x1"], 2), round(image["bottom"], 2)]})
                 if not any(image["x0"] >= b[0] - 1.5 and image["x1"] <= b[2] + 1.5
                            and image["top"] >= b[1] - 1.5 and image["bottom"] <= b[3] + 1.5 for b in boxes):
-                    violations.append({"page": page_no, "type": "image_outside_card"})
+                    violations.append({"page": page_no, "type": "image_outside_card",
+                                       "box_pt": [round(image["x0"], 2), round(image["top"], 2),
+                                                  round(image["x1"], 2), round(image["bottom"], 2)]})
         result["boundary_and_image_placement"] = {
             "status": "FAIL" if violations else "PASS",
             "violations": violations[:50],
