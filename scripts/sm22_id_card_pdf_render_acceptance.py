@@ -97,6 +97,28 @@ def render_pdf(html: str, path: Path, template_path: Path) -> None:
     path.write_bytes(payload)
 
 
+def bulk_card_boxes(page_no: int, total_cards: int, orientation: str) -> list[tuple[float, float, float, float]]:
+    """Return card boxes matching the centered flex rows in the print template."""
+    card_w, card_h = ((53.98, 85.6) if orientation == "portrait" else (85.6, 53.98))
+    columns, per_page = ((3, 9) if orientation == "portrait" else (2, 10))
+    first_index = (page_no - 1) * per_page
+    count = max(0, min(per_page, total_cards - first_index))
+    boxes = []
+    rows = (count + columns - 1) // columns
+    for row in range(rows):
+        cards_in_row = min(columns, count - row * columns)
+        row_width_mm = cards_in_row * card_w + (cards_in_row - 1) * 1.0
+        # A4 has 8 mm margins, and each .id-card-page fills the remaining
+        # 194 mm content width. Center each flex row independently, including
+        # partial rows on the final sheet.
+        row_left_mm = (210.0 - row_width_mm) / 2.0
+        for col in range(cards_in_row):
+            x0 = (row_left_mm + col * (card_w + 1.0)) * MM_TO_PT
+            y0 = (8.0 + row * (card_h + 1.0)) * MM_TO_PT
+            boxes.append((x0, y0, x0 + card_w * MM_TO_PT, y0 + card_h * MM_TO_PT))
+    return boxes
+
+
 def assert_pdf(path: Path, expected_pt: tuple[float, float], expected_pages: int,
                expected_names: list[str], orientation: str | None = None) -> dict:
     reader = PdfReader(str(path))
@@ -146,21 +168,8 @@ def assert_pdf(path: Path, expected_pt: tuple[float, float], expected_pages: int
                     fail(f"{path.name}: image outside page {page_no}")
                 image_boxes.append((image["x0"], image["top"], image["x1"], image["bottom"]))
             if orientation and expected_pt == A4_PT:
-                card_w, card_h = ((53.98, 85.6) if orientation == "portrait" else (85.6, 53.98))
-                cols, per_page = ((3, 9) if orientation == "portrait" else (2, 10))
-                grid_w = cols * card_w + (cols - 1) * 1.0
-                left_mm = (210.0 - grid_w) / 2.0
-                first_index = (page_no - 1) * per_page
-                count = max(0, min(per_page, len(expected_names) - first_index))
-                rows = (count + cols - 1) // cols
-                boxes = []
-                for row in range(rows):
-                    for col in range(cols):
-                        if row * cols + col >= count:
-                            break
-                        x0 = (left_mm + col * (card_w + 1.0)) * MM_TO_PT
-                        y0 = (8.0 + row * (card_h + 1.0)) * MM_TO_PT
-                        boxes.append((x0, y0, x0 + card_w * MM_TO_PT, y0 + card_h * MM_TO_PT))
+                boxes = bulk_card_boxes(page_no, len(expected_names), orientation)
+                count = len(boxes)
                 for word in words:
                     if not any(word["x0"] >= x0 - 1.5 and word["x1"] <= x1 + 1.5
                                and word["top"] >= y0 - 1.5 and word["bottom"] <= y1 + 1.5
@@ -333,19 +342,11 @@ def collect_diagnostics(path: Path, expected_pt: tuple[float, float], expected_p
         result["text_text_overlap_count"] = len(text_overlaps)
         result["text_text_overlap_samples"] = text_overlaps[:50]
         if expected_pt == A4_PT:
-            card_w, card_h = ((53.98, 85.6) if orientation == "portrait" else (85.6, 53.98))
-            columns, per_page = ((3, 9) if orientation == "portrait" else (2, 10))
-            left_mm = (210.0 - (columns * card_w + (columns - 1))) / 2.0
-            boxes_by_page = []
-            for page_no in range((len(expected_names) + per_page - 1) // per_page):
-                count = min(per_page, len(expected_names) - page_no * per_page)
-                boxes = []
-                for slot in range(count):
-                    row, col = divmod(slot, columns)
-                    x0 = (left_mm + col * (card_w + 1.0)) * MM_TO_PT
-                    y0 = (8.0 + row * (card_h + 1.0)) * MM_TO_PT
-                    boxes.append((x0, y0, x0 + card_w * MM_TO_PT, y0 + card_h * MM_TO_PT))
-                boxes_by_page.append(boxes)
+            per_page = 9 if orientation == "portrait" else 10
+            boxes_by_page = [
+                bulk_card_boxes(page_no, len(expected_names), orientation)
+                for page_no in range(1, (len(expected_names) + per_page - 1) // per_page + 1)
+            ]
         else:
             boxes_by_page = [[(0.0, 0.0, expected_pt[0], expected_pt[1])]]
         violations = []
